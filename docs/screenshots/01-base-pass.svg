@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1482" height="363" viewBox="0 0 1482 363">
+<rect width="100%" height="100%" fill="#0f172a"/>
+<rect x="0" y="0" width="1482" height="30" fill="#1e293b"/>
+<text x="20" y="20" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="12">python3 gate.py check fixtures/base</text>
+<g font-family="Menlo, Consolas, monospace" font-size="13" fill="#e2e8f0">
+<text x="20" y="54" fill="#93c5fd" xml:space="preserve">$ python3 gate.py check fixtures/base</text>
+<text x="20" y="71" fill="#e2e8f0" xml:space="preserve">AgentRelease Passport - diff-scoped runpath gate</text>
+<text x="20" y="88" fill="#86efac" xml:space="preserve">Snapshot: fixtures/base -&gt; PASS (sha256:eb1ba290ff56...)</text>
+<text x="20" y="105" fill="#86efac" xml:space="preserve">Verdict: PASS (exit 0)</text>
+<text x="20" y="122" fill="#86efac" xml:space="preserve">Summary: PASS: no undeclared credential paths and no unresolved dynamic findings</text>
+<text x="20" y="139" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="156" fill="#e2e8f0" xml:space="preserve">ENTRIES</text>
+<text x="20" y="173" fill="#86efac" xml:space="preserve">- release.notes: PASS | declared=[] required=[] undeclared=[]</text>
+<text x="20" y="190" fill="#e2e8f0" xml:space="preserve">    resource [free-public] https://api.github.com/repos/harbor-ops/agent/issues credential=none (free-public)</text>
+<text x="20" y="207" fill="#e2e8f0" xml:space="preserve">      path: release_entry (agent/entries.py:12) -&gt; list_public_issues (agent/entries.py:13) -&gt; Request (agent/clients.py:6) -&gt; https://api.github.com/repos/harbor-ops/agent/issues (agent/config.py:5)</text>
+<text x="20" y="224" fill="#86efac" xml:space="preserve">- smoke.triage: PASS | declared=[] required=[] undeclared=[]</text>
+<text x="20" y="241" fill="#86efac" xml:space="preserve">    smoke: OK exit=0 expected_exit=0 signature=&#x27;TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee&#x27;</text>
+<text x="20" y="258" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="275" fill="#86efac" xml:space="preserve">PASSPORT</text>
+<text x="20" y="292" fill="#e2e8f0" xml:space="preserve">digest: sha256:6068422f78cfbc3bf5e977f480e743e26661014e9f2d1c6b694245e95e05a950</text>
+<text x="20" y="309" fill="#e2e8f0" xml:space="preserve">policy_sha256: b7b2806b5b2b915c6b14fda6db92c406d2dc730b9319e280e8dfaf39bb4c5218</text>
+<text x="20" y="326" fill="#e2e8f0" xml:space="preserve">[process exit code: 0]</text>
+</g></svg>

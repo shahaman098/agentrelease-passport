@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "dynamic.demo",
+      "description": "Dynamic import plus environment-only callback sink must stay REVIEW",
+      "module": "dyn.entry",
+      "function": "run",
+      "declared_credentials": [
+        "webhook_signing",
+        "slack_webhook",
+        "llm_api_key",
+        "workspace_oauth_token",
+        "external_api_credential"
+      ]
+    }
+  ]
+}

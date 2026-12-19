@@ -1,0 +1,266 @@
+# AgentRelease Passport
+
+**AgentRelease Passport writes a machine-readable release passport and a human diff verdict (PASS or BLOCK with exact new paths), plus a minimal patch suggestion such as adding the missing credential reference or removing the endpoint literal; a reviewer can rerun the bundled unauthenticated smoke test to confirm the gate state.** It is built for a security reviewer on a small team preparing an autonomous agent release, who must evaluate a pull request that adds or changes a tool, plugin or entry point before sign-off.
+
+The analyzer is Python standard library only. It reads two snapshot directories (base and PR), an `entry_manifest.json`, and an offline URL credential policy. It builds source-cited reachability paths from each declared entry to external endpoints, compares base versus PR, writes a deterministic per-entry passport, and exits with `PASS` (0), `BLOCK`/`REVIEW` (1), or `ERROR` (2).
+
+## Requirements and install
+
+- Python 3.9 or newer. Tested with Python 3.14.8.
+- No packages to install. No `pip install`, no API keys, no environment variables, no network access.
+- Everything is offline: the analyzer uses `ast` plus a local policy JSON, and the smoke command runs against bundled local fixture files.
+
+Check the runtime:
+
+```bash
+python3 --version
+```
+
+## Quickstart: one offline command
+
+Run this from the repository root:
+
+```bash
+python3 gate.py demo
+```
+
+It runs the complete offline demo path over the bundled fixtures and prints the base PASS, PR BLOCK with the cited path and cut sets, declared PASS, removed PASS, benign PASS, smoke PASS, mutated-smoke FAIL, REVIEW negative case, and ERROR negative case. Success ends with:
+
+```text
+=== 9. Negative parse-error fixture (expected ERROR, exit 2) ===
+ERROR [parse_error]: SyntaxError in broken/entry.py:2: '[' was never closed (exit 2)
+
+Demo path result: ALL EXPECTED STATES OBSERVED
+```
+
+Exit code is `0` when every expected state is observed.
+
+## Test
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+This runs the offline test suite (25 tests covering F1 to F5). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
+
+Targeted negative suite (F4, all offline):
+
+```bash
+python3 -m unittest tests.test_gate.TestF4Hardening -v
+```
+
+It covers parse errors and missing/invalid manifests (exit 2 `ERROR`), an undeclared credential through an alternate nested config path (`BLOCK`), declared credential (`PASS`), endpoint removal (`PASS`), unknown dynamic import/sink (`REVIEW`), smoke fixture mutation (nonzero), renamed endpoint/function/plugin and unknown host (`BLOCK`), fixture grounding, and the check that the analyzer/engine contain no hardcoded demo names. `BUILD_NOTES.md` records what is real, mocked, and unfinished.
+
+## Walk the demo path
+
+All commands are run from the repository root.
+
+### 1. Base snapshot is PASS
+
+```bash
+python3 gate.py check fixtures/base
+echo "exit=$?"
+```
+
+Prints `Verdict: PASS (exit 0)`, the free-public GitHub API path for `release.notes`, and smoke status `OK exit=0` with signature `TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee`. `exit=0`.
+
+### 2. PR snapshot is BLOCK with the new cited path
+
+```bash
+python3 gate.py compare fixtures/base fixtures/pr
+echo "exit=$?"
+```
+
+Prints `Base: ... -> PASS`, `Head: fixtures/pr -> BLOCK`, `Verdict: BLOCK (exit 1)`, `Delta vs base: +1 added, -0 removed, 1 unchanged`. The blocking finding is:
+
+```text
+1. [release.publish] undeclared credential 'webhook_signing' for credential-required resource https://hooks.summarize.example/v1/dispatch
+   path: publish_entry (agent/entries.py:17) -> save (agent/entries.py:21) -> summarize (agent/pipeline.py:30) -> DispatchPlugin.fetch (agent/summarizer.py:10) -> https://hooks.summarize.example/v1/dispatch (agent/config.py:8)
+```
+
+The passport marks `release.publish` as `declared=[] required=['webhook_signing'] undeclared=['webhook_signing']`. `exit=1`.
+
+Write the machine-readable passport JSON at the same time (or use `--format json` to print JSON to stdout):
+
+```bash
+python3 gate.py compare fixtures/base fixtures/pr --json passport.json
+```
+
+### 3. Show cut sets and patch suggestions
+
+The same command prints `MINIMAL BLOCKING CUT SETS` and `SUGGESTED MINIMAL ACTIONS`:
+
+```text
+- cut-1 [declare_credential] Declare credential 'webhook_signing' for entry 'release.publish' in entry_manifest.json
+    action: edit entry_manifest.json -> entries[id=release.publish].declared_credentials += ['webhook_signing']
+- cut-2 [remove_endpoint_edge] Remove or guard the egress call to https://hooks.summarize.example/v1/dispatch at agent/summarizer.py:10 (endpoint literal at agent/config.py:8)
+    action: remove/guard egress call at agent/summarizer.py:10 (literal at agent/config.py:8)
+```
+
+Additional cut sets list the upstream calls (`save`, `summarize`, `DispatchPlugin.fetch`).
+
+### 4. Apply the declaration or remove the endpoint
+
+The two patched copies are bundled:
+
+```bash
+python3 gate.py compare fixtures/base fixtures/pr-declared
+echo "exit=$?"
+```
+
+Prints `Verdict: PASS (exit 0)` and `digest: sha256:23816a42609f2adc02c28ee239ad0774407a02a36a95da9dba2657ad20a13662` (different from the PR digest `sha256:70a0aff11b1546f1119fcc65f7fe7941b464db256e90745acc8c482ecbdd5e4a`).
+
+```bash
+python3 gate.py compare fixtures/base fixtures/pr-removed
+echo "exit=$?"
+```
+
+Prints `Verdict: PASS (exit 0)`, `Delta vs base: +0 added, -0 removed, 1 unchanged`, and `digest: sha256:703accacc16495e3c3126fa12404e36f994962dd12d046fd41af3155274a9ad0`.
+
+A benign PR with no new endpoint path passes with an empty delta:
+
+```bash
+python3 gate.py compare fixtures/base fixtures/pr-benign
+```
+
+Repeating an identical command produces the same digest. Changing the declared credential set changes the digest (the manifest fingerprint and passport entries are both part of the digest).
+
+### 5. Credential-free smoke command
+
+```bash
+python3 gate.py smoke fixtures/pr
+echo "exit=$?"
+```
+
+Prints:
+
+```text
+Smoke entry: smoke.triage
+Command: {python} -B -m agent.smoke
+Exit code: 0 (expected 0)
+Stdout signature: 'TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee'
+Expected signature: 'TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee'
+Smoke result: PASS
+```
+
+`exit=0`. The smoke command runs with a stripped environment (no keys) against the bundled local JSON fixture.
+
+Break the local fixture and observe nonzero/failure:
+
+```bash
+tmp=$(mktemp -d)
+cp -R fixtures/base "$tmp/base-mutated"
+printf '[{"id":"OPS-999","title":"Mutated fixture","body":"changed"}]\n' > "$tmp/base-mutated/agent/smoke_fixtures/tickets.json"
+python3 gate.py smoke "$tmp/base-mutated"; echo "exit=$?"
+python3 gate.py compare fixtures/base "$tmp/base-mutated"; echo "exit=$?"
+```
+
+The first command prints `Smoke result: FAIL (smoke signature mismatch: ...)` and `exit=1`. The compare prints `Verdict: BLOCK` with a `smoke_failed` finding and `exit=1`. Injecting an undeclared credential requirement is the PR case above (`fixtures/pr` adds the `webhook_signing` endpoint and the gate returns `BLOCK`, exit 1).
+
+### 6. Negative cases: ERROR and UNKNOWN/REVIEW are never PASS
+
+```bash
+python3 gate.py check fixtures/neg-parse-error; echo "exit=$?"
+python3 gate.py check fixtures/neg-missing-manifest; echo "exit=$?"
+python3 gate.py check fixtures/reach-unknown; echo "exit=$?"
+```
+
+- Parse error: `ERROR [parse_error]: SyntaxError in broken/entry.py:2: '[' was never closed`, `exit=2`.
+- Missing manifest: `ERROR [missing_manifest]: entry_manifest.json not found in ...`, `exit=2`.
+- Dynamic import plus unresolved environment-only sink: `Verdict: REVIEW (exit 1)` with `REVIEW [dynamic_import]` and `REVIEW [unknown_sink]` findings. It is never reported as PASS.
+
+Reachability mechanisms fixture (config key, env var default, helper function, plugin registry/class init) is PASS with four cited endpoints and excludes an unreachable endpoint in the same snapshot:
+
+```bash
+python3 gate.py check fixtures/reach
+```
+
+### 7. Architecture, limitations, and submission status
+
+See [Architecture](#architecture), [Supported Python subset](#supported-python-subset), and [Limitations](#limitations-and-scope-statement) below. `docs/DEMO_SCRIPT.md`, `docs/architecture.svg` and `docs/SUBMISSION.md` hold the demo script, static diagram, and Devpost description draft. The public repository push, demo video, screenshots, and Devpost submission are not completed in this offline build; see `BUILD_NOTES.md`.
+
+## Architecture
+
+```text
+fixtures/base, fixtures/pr  +  entry_manifest.json  +  policy/credential_policy.json
+        |                              |                        |
+        v                              v                        v
+  Python ast parser            declared entries          URL regex rules
+        |                              |                        |
+        +-------------+----------------+                        |
+                      v                                         |
+        reachability traversal (passport_gate/analyzer.py)      |
+        - imports/aliases, calls, methods, class __init__       |
+        - dict/list config access, env reads, plugin registry   |
+        - external sink calls and plugin egress methods         |
+        - UNKNOWN findings for dynamic/unresolved constructs    |
+                      |                                         |
+                      v                                         |
+        paths with file:line at every hop <---------------------+
+                      |
+                      v
+        diff + passport engine (passport_gate/engine.py)
+        - base vs PR path delta, per-entry passport
+        - required vs declared credentials
+        - minimal blocking cut sets and patch suggestions
+        - deterministic sha256 digest
+        - human text or machine JSON output
+                      |
+                      v
+        smoke runner (passport_gate/smoke.py)
+        - sanitized environment, local fixture, exit + stdout signature check
+```
+
+Key files:
+
+- `gate.py`: CLI (`compare`, `check`, `smoke`, `demo`).
+- `passport_gate/analyzer.py`: AST loader, abstract value/provenance tracking, reachability traversal, sink and UNKNOWN findings.
+- `passport_gate/policy.py`: offline URL regex policy loader and classifier.
+- `passport_gate/engine.py`: passport, delta, cut sets, suggestions, digest, and text rendering.
+- `passport_gate/smoke.py`: credential-free smoke runner.
+- `policy/credential_policy.json`: URL rule list and default class. Classes are `local`, `free-public`, `credential-required`, `paid`, `private-account`. Rules map URLs to a credential class name such as `webhook_signing`.
+- `fixtures/`: base, PR, declared/removed/benign variants, reachability fixtures, and negative fixtures.
+- `tests/test_gate.py`: offline acceptance tests.
+
+## Supported Python subset
+
+The analyzer is intentionally **subset-scoped static analysis** for the demonstrated Python/config/env subset:
+
+- Function and method calls, including relative/absolute imports and aliases.
+- Module-level constants, literals, nested dict/list constants, `CONFIG["key"]` / `CONFIG.get("key", default)` lookups, list indexes, string concatenation and simple f-strings/formats.
+- Environment reads via `os.getenv("X", default)`, `os.environ.get("X", default)`, and `from os import getenv`; defaults are resolved with the read's `file:line`. `os.environ["X"]` without a static default becomes an unknown value; passing it to a modeled sink produces `UNKNOWN/REVIEW`.
+- Helper functions returning constants or performing sink calls; call hops cite the call site and target definition.
+- Plugin registry dicts (`REGISTRY = {"name": PluginClass}`) resolved through config keys, simple class initialization (`__init__` traversal and simple instance attributes), and instance method calls. Local methods named `fetch`, `send`, `deliver`, `post`, `put`, `request`, `dispatch`, or `upload` are treated as egress boundaries: a URL argument records an endpoint edge.
+- Modeled network sinks: `urllib.request.Request`, `urllib.request.urlopen`, `requests.*`, `httpx.*`, `http.client.HTTPConnection/HTTPSConnection`, `socket.create_connection`, and `urllib.parse.urljoin` for static URL joining.
+- Dynamic constructs reachable from an entry: `importlib.import_module`, `__import__`, `eval`, `exec`, `compile`, dynamic `getattr`, `subprocess.*`, `os.system`/`os.popen` produce visible `UNKNOWN/REVIEW` findings and a `REVIEW` verdict (exit 1), never PASS.
+- Unknown URL arguments to modeled sinks or egress methods also produce `UNKNOWN/REVIEW`.
+
+## Limitations and scope statement
+
+This is **not a complete security analysis or a soundness guarantee**. It is supported-subset static analysis whose purpose is to make diff-scoped reachability and credential declarations auditable and repeatable. Concretely:
+
+- Python only. JavaScript/TypeScript/Go analyzers and non-Python config file formats (external JSON/YAML/TOML runtime configs) are out of scope; only Python dict/list config constants and environment defaults are resolved.
+- Dynamic behavior (reflection, `eval`, arbitrary runtime code, dynamic imports, metaprogramming, C extensions, external packages with runtime callbacks) is not resolved. Reachable constructs are reported as `UNKNOWN/REVIEW` instead of safe. Unreachable code is not analyzed for endpoints.
+- URLs are reported when a statically resolved URL value flows to a modeled sink or egress method. A URL literal that never flows to a modeled sink is not reported; scheduler/task queues, message brokers, database drivers, and custom SDKs not in the modeled sink list are not recognized unless their HTTP call lands on a modeled sink.
+- Inheritance and complex descriptors/properties, comprehensions, lambdas, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch conditions are resolved only when statically constant; ambiguous branch values become unknown.
+- URL classification is offline and policy-based (`policy/credential_policy.json`). It does not probe the network, validate credentials, or discover paid endpoints at runtime.
+- The smoke runner executes only the command declared in the manifest, with a sanitized environment and local bundled fixtures. It validates exit code and stdout signature; it is a credential-free determinism check, not a dynamic security sandbox.
+- Authoritative semantics come from the source snapshot and policy; the gate never claims completeness beyond these supported patterns.
+
+## Fixtures and validation notes
+
+- `fixtures/base`: synthetic Harbor Ops Agent snapshot. `release.notes` reaches only the free-public GitHub API URL `https://api.github.com/repos/harbor-ops/agent/issues`; `smoke.triage` is the credential-free smoke entry. No webhook path exists in base.
+- `fixtures/pr`: adds `release.publish` -> `save` -> `summarize` -> `DispatchPlugin.fetch` -> `https://hooks.summarize.example/v1/dispatch` (literal at `agent/config.py:8`) with `declared_credentials: []`. It deliberately adds a real interprocedural path.
+- `fixtures/pr-declared`: same PR with `webhook_signing` declared for `release.publish`; PASS with its own digest.
+- `fixtures/pr-removed`: same PR with the `summarize` call removed from `save` (the webhook literal remains in unreachable code); PASS with its own digest and empty delta against base.
+- `fixtures/pr-benign`: base plus a benign helper and release-string change; PASS with empty delta.
+- `fixtures/reach`: four endpoints reached through config key, env var default, helper function, and plugin registry/class init; all hops cite `file:line`. `unused_debug_probe` contains an unreachable endpoint and is not reported.
+- `fixtures/reach-unknown`: reachable dynamic import and unresolved env-only callback sink; `REVIEW`, exit 1.
+- `fixtures/neg-parse-error`, `fixtures/neg-missing-manifest`: fail-closed `ERROR`, exit 2.
+
+## What is mocked, stubbed, or unfinished
+
+- The base/PR snapshots are hand-authored synthetic fixtures (`.example` domains, local JSON ticket fixture). They are not real production repositories. The analyzer itself is real code that parses and reasons over those files; nothing in the gate output is hardcoded to fixture names.
+- The `DispatchPlugin.fetch` body in the fixture is a minimal local stub; the analyzer treats plugin egress methods as sinks, so the endpoint edge is detected from the call and URL literal. No fixture executes network code during analysis or smoke.
+- The smoke entry really runs (`python3 -B -m agent.smoke`), reads `agent/smoke_fixtures/tickets.json`, computes a hash digest, and fails if the fixture or output signature changes. It is offline by construction.
+- Not finished: F6 demo video/screenshots and F7 public GitHub push/Devpost submission. Publishing, deploying, and recording a 2-3 minute video require actions outside the offline build rules; draft artifacts are in `docs/`. All F1-F5 checks are implemented and tested.

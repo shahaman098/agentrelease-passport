@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "broken.entry",
+      "description": "Fixture with a syntax error in a reachable module",
+      "module": "broken.entry",
+      "function": "run",
+      "declared_credentials": []
+    }
+  ]
+}

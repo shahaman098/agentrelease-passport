@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="210" viewBox="0 0 900 210">
+<rect width="100%" height="100%" fill="#0f172a"/>
+<rect x="0" y="0" width="900" height="30" fill="#1e293b"/>
+<text x="20" y="20" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="12">python3 gate.py smoke fixtures/pr</text>
+<g font-family="Menlo, Consolas, monospace" font-size="13" fill="#e2e8f0">
+<text x="20" y="54" fill="#93c5fd" xml:space="preserve">$ python3 gate.py smoke fixtures/pr</text>
+<text x="20" y="71" fill="#e2e8f0" xml:space="preserve">Smoke entry: smoke.triage</text>
+<text x="20" y="88" fill="#e2e8f0" xml:space="preserve">Command: {python} -B -m agent.smoke</text>
+<text x="20" y="105" fill="#e2e8f0" xml:space="preserve">Exit code: 0 (expected 0)</text>
+<text x="20" y="122" fill="#86efac" xml:space="preserve">Stdout signature: &#x27;TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee&#x27;</text>
+<text x="20" y="139" fill="#86efac" xml:space="preserve">Expected signature: &#x27;TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee&#x27;</text>
+<text x="20" y="156" fill="#86efac" xml:space="preserve">Smoke result: PASS</text>
+<text x="20" y="173" fill="#e2e8f0" xml:space="preserve">[process exit code: 0]</text>
+</g></svg>

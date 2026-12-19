@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="560" viewBox="0 0 1120 560">
+  <rect width="100%" height="100%" fill="#0f172a"/>
+  <text x="30" y="40" fill="#f8fafc" font-family="Helvetica, Arial, sans-serif" font-size="24" font-weight="700">AgentRelease Passport - offline diff-scoped runpath gate</text>
+  <g font-family="Helvetica, Arial, sans-serif" font-size="14">
+    <rect x="30" y="80" width="230" height="90" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+    <text x="45" y="108" fill="#e2e8f0" font-weight="700">Inputs</text>
+    <text x="45" y="130" fill="#cbd5e1">fixtures/base, fixtures/pr</text>
+    <text x="45" y="150" fill="#cbd5e1">entry_manifest.json + policy</text>
+
+    <rect x="330" y="80" width="280" height="90" rx="8" fill="#1e293b" stroke="#38bdf8"/>
+    <text x="345" y="108" fill="#e2e8f0" font-weight="700">AST reachability analyzer</text>
+    <text x="345" y="130" fill="#cbd5e1">imports, calls, methods, __init__</text>
+    <text x="345" y="150" fill="#cbd5e1">config, env, registry, sinks</text>
+
+    <rect x="680" y="80" width="410" height="90" rx="8" fill="#1e293b" stroke="#f59e0b"/>
+    <text x="695" y="108" fill="#e2e8f0" font-weight="700">Provenance + findings</text>
+    <text x="695" y="130" fill="#cbd5e1">entry -&gt; call -&gt; ... -&gt; endpoint (file:line at every hop)</text>
+    <text x="695" y="150" fill="#cbd5e1">UNKNOWN dynamic import / ambiguous sink = REVIEW</text>
+
+    <rect x="30" y="230" width="300" height="110" rx="8" fill="#1e293b" stroke="#22c55e"/>
+    <text x="45" y="258" fill="#e2e8f0" font-weight="700">Diff + passport engine</text>
+    <text x="45" y="280" fill="#cbd5e1">base vs PR path delta</text>
+    <text x="45" y="300" fill="#cbd5e1">required vs declared credentials</text>
+    <text x="45" y="320" fill="#cbd5e1">minimal cut sets + suggestions</text>
+
+    <rect x="400" y="230" width="280" height="110" rx="8" fill="#1e293b" stroke="#22c55e"/>
+    <text x="415" y="258" fill="#e2e8f0" font-weight="700">Deterministic passport</text>
+    <text x="415" y="280" fill="#cbd5e1">per-entry resources, smoke block</text>
+    <text x="415" y="300" fill="#cbd5e1">json digest (sha256)</text>
+    <text x="415" y="320" fill="#cbd5e1">human text / machine JSON</text>
+
+    <rect x="750" y="230" width="340" height="110" rx="8" fill="#1e293b" stroke="#22c55e"/>
+    <text x="765" y="258" fill="#e2e8f0" font-weight="700">Verdicts + exit codes</text>
+    <text x="765" y="280" fill="#86efac">PASS (0)</text>
+    <text x="765" y="300" fill="#fca5a5">BLOCK / REVIEW (1)</text>
+    <text x="765" y="320" fill="#fca5a5">ERROR (2) for bad input / parse error</text>
+
+    <rect x="30" y="400" width="300" height="110" rx="8" fill="#1e293b" stroke="#a78bfa"/>
+    <text x="45" y="428" fill="#e2e8f0" font-weight="700">Credential-free smoke runner</text>
+    <text x="45" y="450" fill="#cbd5e1">sanitized environment, local fixture</text>
+    <text x="45" y="470" fill="#cbd5e1">exit code + stdout signature match</text>
+    <text x="45" y="490" fill="#cbd5e1">mutation =&gt; BLOCK / nonzero</text>
+
+    <rect x="400" y="400" width="690" height="110" rx="8" fill="#1e293b" stroke="#475569"/>
+    <text x="415" y="428" fill="#e2e8f0" font-weight="700">Offline proof path (README)</text>
+    <text x="415" y="450" fill="#cbd5e1">python3 gate.py demo</text>
+    <text x="415" y="470" fill="#cbd5e1">python3 -m unittest discover -s tests -v</text>
+    <text x="415" y="490" fill="#cbd5e1">no packages, no keys, no network, synthetic .example fixtures</text>
+
+    <g stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#arrow)">
+      <line x1="260" y1="125" x2="325" y2="125"/>
+      <line x1="610" y1="125" x2="675" y2="125"/>
+      <line x1="180" y1="170" x2="180" y2="225"/>
+      <line x1="330" y1="285" x2="395" y2="285"/>
+      <line x1="680" y1="285" x2="745" y2="285"/>
+      <line x1="180" y1="400" x2="180" y2="345"/>
+      <line x1="330" y1="455" x2="395" y2="455"/>
+    </g>
+  </g>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L0,6 L9,3 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+</svg>

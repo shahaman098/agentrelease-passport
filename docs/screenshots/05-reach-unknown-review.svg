@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1729" height="533" viewBox="0 0 1729 533">
+<rect width="100%" height="100%" fill="#0f172a"/>
+<rect x="0" y="0" width="1729" height="30" fill="#1e293b"/>
+<text x="20" y="20" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="12">python3 gate.py check fixtures/reach-unknown</text>
+<g font-family="Menlo, Consolas, monospace" font-size="13" fill="#e2e8f0">
+<text x="20" y="54" fill="#93c5fd" xml:space="preserve">$ python3 gate.py check fixtures/reach-unknown</text>
+<text x="20" y="71" fill="#e2e8f0" xml:space="preserve">AgentRelease Passport - diff-scoped runpath gate</text>
+<text x="20" y="88" fill="#fca5a5" xml:space="preserve">Snapshot: fixtures/reach-unknown -&gt; REVIEW (sha256:a334d85783bf...)</text>
+<text x="20" y="105" fill="#fca5a5" xml:space="preserve">Verdict: REVIEW (exit 1)</text>
+<text x="20" y="122" fill="#fca5a5" xml:space="preserve">Summary: REVIEW: 2 reachable dynamic/ambiguous finding(s) require review</text>
+<text x="20" y="139" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="156" fill="#e2e8f0" xml:space="preserve">ENTRIES</text>
+<text x="20" y="173" fill="#fca5a5" xml:space="preserve">- dynamic.demo: REVIEW | declared=[&#x27;external_api_credential&#x27;, &#x27;llm_api_key&#x27;, &#x27;slack_webhook&#x27;, &#x27;webhook_signing&#x27;, &#x27;workspace_oauth_token&#x27;] required=[] undeclared=[]</text>
+<text x="20" y="190" fill="#fca5a5" xml:space="preserve">    REVIEW [dynamic_import] dynamic import via importlib.import_module at dyn/entry.py:9</text>
+<text x="20" y="207" fill="#e2e8f0" xml:space="preserve">      path: run (dyn/entry.py:7) -&gt; UNKNOWN[dynamic_import] (dyn/entry.py:9)</text>
+<text x="20" y="224" fill="#fca5a5" xml:space="preserve">    REVIEW [unknown_sink] unresolved URL passed to urllib.request.urlopen: environment variable RUNTIME_CALLBACK_URL has no static default at dyn/entry.py:11</text>
+<text x="20" y="241" fill="#e2e8f0" xml:space="preserve">      path: run (dyn/entry.py:7) -&gt; urlopen (dyn/entry.py:11) -&gt; UNKNOWN[unknown_sink] (dyn/entry.py:11)</text>
+<text x="20" y="258" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="275" fill="#fca5a5" xml:space="preserve">REVIEW FINDINGS (UNKNOWN - never PASS)</text>
+<text x="20" y="292" fill="#e2e8f0" xml:space="preserve">1. [dynamic.demo] dynamic_import: dynamic import via importlib.import_module at dyn/entry.py:9</text>
+<text x="20" y="309" fill="#e2e8f0" xml:space="preserve">   path: run (dyn/entry.py:7) -&gt; UNKNOWN[dynamic_import] (dyn/entry.py:9)</text>
+<text x="20" y="326" fill="#e2e8f0" xml:space="preserve">2. [dynamic.demo] unknown_sink: unresolved URL passed to urllib.request.urlopen: environment variable RUNTIME_CALLBACK_URL has no static default at dyn/entry.py:11</text>
+<text x="20" y="343" fill="#e2e8f0" xml:space="preserve">   path: run (dyn/entry.py:7) -&gt; urlopen (dyn/entry.py:11) -&gt; UNKNOWN[unknown_sink] (dyn/entry.py:11)</text>
+<text x="20" y="360" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="377" fill="#e2e8f0" xml:space="preserve">SUGGESTED MINIMAL ACTIONS</text>
+<text x="20" y="394" fill="#e2e8f0" xml:space="preserve">- [resolve_unknown] Replace or guard the reachable dynamic_import at dyn/entry.py:9 so it becomes statically resolvable (dynamic import via importlib.import_module)</text>
+<text x="20" y="411" fill="#e2e8f0" xml:space="preserve">- [resolve_unknown] Replace or guard the reachable unknown_sink at dyn/entry.py:11 so it becomes statically resolvable (unresolved URL passed to urllib.request.urlopen: environment variable RUNTIME_CALLBACK_URL has no static default)</text>
+<text x="20" y="428" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="445" fill="#86efac" xml:space="preserve">PASSPORT</text>
+<text x="20" y="462" fill="#e2e8f0" xml:space="preserve">digest: sha256:6d9a7d890ddaea9e5caf302b8a0b0d11692559f488534099efc8701a85d15b8f</text>
+<text x="20" y="479" fill="#e2e8f0" xml:space="preserve">policy_sha256: b7b2806b5b2b915c6b14fda6db92c406d2dc730b9319e280e8dfaf39bb4c5218</text>
+<text x="20" y="496" fill="#e2e8f0" xml:space="preserve">[process exit code: 1]</text>
+</g></svg>

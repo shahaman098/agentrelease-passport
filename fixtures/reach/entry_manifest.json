@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "reach.demo",
+      "description": "Exercise config key, env var, helper function and plugin registry reachability",
+      "module": "reach.entry",
+      "function": "run",
+      "declared_credentials": [
+        "webhook_signing",
+        "slack_webhook",
+        "llm_api_key",
+        "workspace_oauth_token"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1801" height="839" viewBox="0 0 1801 839">
+<rect width="100%" height="100%" fill="#0f172a"/>
+<rect x="0" y="0" width="1801" height="30" fill="#1e293b"/>
+<text x="20" y="20" fill="#94a3b8" font-family="Menlo, Consolas, monospace" font-size="12">python3 gate.py compare fixtures/base fixtures/pr</text>
+<g font-family="Menlo, Consolas, monospace" font-size="13" fill="#e2e8f0">
+<text x="20" y="54" fill="#93c5fd" xml:space="preserve">$ python3 gate.py compare fixtures/base fixtures/pr</text>
+<text x="20" y="71" fill="#e2e8f0" xml:space="preserve">AgentRelease Passport - diff-scoped runpath gate</text>
+<text x="20" y="88" fill="#86efac" xml:space="preserve">Base: fixtures/base -&gt; PASS (sha256:eb1ba290ff56...)</text>
+<text x="20" y="105" fill="#fca5a5" xml:space="preserve">Head: fixtures/pr -&gt; BLOCK (sha256:789e0ce0e507...)</text>
+<text x="20" y="122" fill="#fca5a5" xml:space="preserve">Verdict: BLOCK (exit 1)</text>
+<text x="20" y="139" fill="#fca5a5" xml:space="preserve">Summary: BLOCK: 1 blocking endpoint path(s) and 0 smoke failure(s)</text>
+<text x="20" y="156" fill="#e2e8f0" xml:space="preserve">Delta vs base: +1 added, -0 removed, 1 unchanged</text>
+<text x="20" y="173" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="190" fill="#e2e8f0" xml:space="preserve">ENTRIES</text>
+<text x="20" y="207" fill="#86efac" xml:space="preserve">- release.notes: PASS | declared=[] required=[] undeclared=[]</text>
+<text x="20" y="224" fill="#e2e8f0" xml:space="preserve">    resource [free-public] https://api.github.com/repos/harbor-ops/agent/issues credential=none (free-public)</text>
+<text x="20" y="241" fill="#e2e8f0" xml:space="preserve">      path: release_entry (agent/entries.py:12) -&gt; list_public_issues (agent/entries.py:13) -&gt; Request (agent/clients.py:6) -&gt; https://api.github.com/repos/harbor-ops/agent/issues (agent/config.py:5)</text>
+<text x="20" y="258" fill="#86efac" xml:space="preserve">- smoke.triage: PASS | declared=[] required=[] undeclared=[]</text>
+<text x="20" y="275" fill="#86efac" xml:space="preserve">    smoke: OK exit=0 expected_exit=0 signature=&#x27;TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee&#x27;</text>
+<text x="20" y="292" fill="#fca5a5" xml:space="preserve">- release.publish: BLOCK | declared=[] required=[&#x27;webhook_signing&#x27;] undeclared=[&#x27;webhook_signing&#x27;]</text>
+<text x="20" y="309" fill="#fca5a5" xml:space="preserve">    resource [credential-required] https://hooks.summarize.example/v1/dispatch credential=webhook_signing (BLOCKING)</text>
+<text x="20" y="326" fill="#e2e8f0" xml:space="preserve">      path [NEW vs base]: publish_entry (agent/entries.py:17) -&gt; save (agent/entries.py:21) -&gt; summarize (agent/pipeline.py:30) -&gt; DispatchPlugin.fetch (agent/summarizer.py:10) -&gt; https://hooks.summarize.example/v1/dispatch (agent/config.py:8)</text>
+<text x="20" y="343" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="360" fill="#fca5a5" xml:space="preserve">BLOCKING FINDINGS</text>
+<text x="20" y="377" fill="#e2e8f0" xml:space="preserve">1. [release.publish] undeclared credential &#x27;webhook_signing&#x27; for credential-required resource https://hooks.summarize.example/v1/dispatch</text>
+<text x="20" y="394" fill="#e2e8f0" xml:space="preserve">   path: publish_entry (agent/entries.py:17) -&gt; save (agent/entries.py:21) -&gt; summarize (agent/pipeline.py:30) -&gt; DispatchPlugin.fetch (agent/summarizer.py:10) -&gt; https://hooks.summarize.example/v1/dispatch (agent/config.py:8)</text>
+<text x="20" y="411" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="428" fill="#fca5a5" xml:space="preserve">MINIMAL BLOCKING CUT SETS</text>
+<text x="20" y="445" fill="#e2e8f0" xml:space="preserve">- cut-1 [declare_credential] Declare credential &#x27;webhook_signing&#x27; for entry &#x27;release.publish&#x27; in entry_manifest.json</text>
+<text x="20" y="462" fill="#e2e8f0" xml:space="preserve">    action: edit entry_manifest.json -&gt; entries[id=release.publish].declared_credentials += [&#x27;webhook_signing&#x27;]</text>
+<text x="20" y="479" fill="#e2e8f0" xml:space="preserve">- cut-2 [remove_endpoint_edge] Remove or guard the egress call to https://hooks.summarize.example/v1/dispatch at agent/summarizer.py:10 (endpoint literal at agent/config.py:8)</text>
+<text x="20" y="496" fill="#e2e8f0" xml:space="preserve">    action: remove/guard egress call at agent/summarizer.py:10 (literal at agent/config.py:8)</text>
+<text x="20" y="513" fill="#e2e8f0" xml:space="preserve">- cut-3 [remove_call_edge] Remove or guard the call to save at agent/entries.py:21</text>
+<text x="20" y="530" fill="#e2e8f0" xml:space="preserve">    action: remove/guard call at agent/entries.py:21</text>
+<text x="20" y="547" fill="#e2e8f0" xml:space="preserve">- cut-4 [remove_call_edge] Remove or guard the call to DispatchPlugin.fetch at agent/summarizer.py:10</text>
+<text x="20" y="564" fill="#e2e8f0" xml:space="preserve">    action: remove/guard call at agent/summarizer.py:10</text>
+<text x="20" y="581" fill="#e2e8f0" xml:space="preserve">- cut-5 [remove_call_edge] Remove or guard the call to summarize at agent/pipeline.py:30</text>
+<text x="20" y="598" fill="#e2e8f0" xml:space="preserve">    action: remove/guard call at agent/pipeline.py:30</text>
+<text x="20" y="615" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="632" fill="#e2e8f0" xml:space="preserve">SUGGESTED MINIMAL ACTIONS</text>
+<text x="20" y="649" fill="#e2e8f0" xml:space="preserve">- [declare_credential] Declare credential &#x27;webhook_signing&#x27; for entry &#x27;release.publish&#x27; in entry_manifest.json</text>
+<text x="20" y="666" fill="#e2e8f0" xml:space="preserve">- [remove_endpoint_edge] Remove or guard the egress call to https://hooks.summarize.example/v1/dispatch at agent/summarizer.py:10 (endpoint literal at agent/config.py:8)</text>
+<text x="20" y="683" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="700" fill="#e2e8f0" xml:space="preserve">DELTA DETAIL</text>
+<text x="20" y="717" fill="#e2e8f0" xml:space="preserve">+ [release.publish] publish_entry (agent/entries.py:17) -&gt; save (agent/entries.py:21) -&gt; summarize (agent/pipeline.py:30) -&gt; DispatchPlugin.fetch (agent/summarizer.py:10) -&gt; https://hooks.summarize.example/v1/dispatch (agent/config.py:8)</text>
+<text x="20" y="734" fill="#e2e8f0" xml:space="preserve"></text>
+<text x="20" y="751" fill="#86efac" xml:space="preserve">PASSPORT</text>
+<text x="20" y="768" fill="#e2e8f0" xml:space="preserve">digest: sha256:70a0aff11b1546f1119fcc65f7fe7941b464db256e90745acc8c482ecbdd5e4a</text>
+<text x="20" y="785" fill="#e2e8f0" xml:space="preserve">policy_sha256: b7b2806b5b2b915c6b14fda6db92c406d2dc730b9319e280e8dfaf39bb4c5218</text>
+<text x="20" y="802" fill="#e2e8f0" xml:space="preserve">[process exit code: 1]</text>
+</g></svg>

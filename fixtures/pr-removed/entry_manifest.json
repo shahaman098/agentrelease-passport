@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "release": "2026.12.1",
+  "entries": [
+    {
+      "id": "release.notes",
+      "description": "Fetch public issue metadata for the weekly release notes",
+      "module": "agent.entries",
+      "function": "release_entry",
+      "declared_credentials": []
+    },
+    {
+      "id": "smoke.triage",
+      "description": "Credential-free ticket triage smoke entry",
+      "module": "agent.entries",
+      "function": "triage_entry",
+      "declared_credentials": [],
+      "smoke": {
+        "command": [
+          "{python}",
+          "-B",
+          "-m",
+          "agent.smoke"
+        ],
+        "expected_exit": 0,
+        "expected_stdout_signature": "TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee"
+      }
+    },
+    {
+      "id": "release.publish",
+      "description": "Publish the weekly ops digest through the summarizer plugin",
+      "module": "agent.entries",
+      "function": "publish_entry",
+      "declared_credentials": []
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+[
+  {"id": "OPS-101", "title": "Checkout outage in eu-west", "body": "Sev1 page fired at 09:12"},
+  {"id": "OPS-102", "title": "Invoice export missing totals", "body": "Billing team reported a mismatch"},
+  {"id": "OPS-103", "title": "Update onboarding docs", "body": "Minor wording fixes"}
+]

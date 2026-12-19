@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Command line entry point for AgentRelease Passport."""
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from passport_gate.engine import compute_passport, render_text  # noqa: E402
+from passport_gate.errors import GateError  # noqa: E402
+from passport_gate.policy import load_policy  # noqa: E402
+from passport_gate.smoke import run_smoke  # noqa: E402
+
+DEFAULT_POLICY = ROOT / "policy" / "credential_policy.json"
+
+
+def _emit_error(exc, args):
+    payload = exc.to_dict()
+    if getattr(args, "json", None):
+        Path(args.json).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    if getattr(args, "format", "text") == "json":
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"ERROR [{exc.code}]: {exc.message}", file=sys.stderr)
+        if exc.details:
+            print(f"  details: {json.dumps(exc.details, sort_keys=True)}", file=sys.stderr)
+    return 2
+
+
+def _run_passport(args, base_dir, head_dir, base_label=None, head_label=None):
+    policy = load_policy(args.policy)
+    passport = compute_passport(
+        base_dir,
+        head_dir,
+        policy,
+        base_label=base_label,
+        head_label=head_label,
+        run_smoke_tests=not getattr(args, "no_smoke", False),
+    )
+    if getattr(args, "json", None):
+        Path(args.json).write_text(json.dumps(passport, indent=2) + "\n", encoding="utf-8")
+    if getattr(args, "format", "text") == "json":
+        print(json.dumps(passport, indent=2))
+    else:
+        print(render_text(passport))
+        if getattr(args, "json", None):
+            print(f"\nMachine JSON written to {args.json}")
+    return passport["exit_code"]
+
+
+def cmd_compare(args):
+    return _run_passport(args, args.base, args.head, base_label=args.base, head_label=args.head)
+
+
+def cmd_check(args):
+    return _run_passport(args, None, args.snapshot, head_label=args.snapshot)
+
+
+def cmd_smoke(args):
+    try:
+        policy = load_policy(args.policy)
+        from passport_gate.engine import build_snapshot_result
+
+        result = build_snapshot_result(args.snapshot, policy, run_smoke_tests=False)
+        candidates = [e for e in result["entries"] if e.get("smoke")]
+        if args.entry:
+            candidates = [e for e in candidates if e["id"] == args.entry]
+        if not candidates:
+            raise GateError("no_smoke_entry", f"No entry with a smoke block found in {args.snapshot}")
+        entry_obj = candidates[0]
+        # Re-read raw manifest entry for the smoke command template.
+        raw_manifest = json.loads((Path(args.snapshot) / "entry_manifest.json").read_text(encoding="utf-8"))
+        raw_entry = next(e for e in raw_manifest["entries"] if e["id"] == entry_obj["id"])
+        smoke_result = run_smoke(args.snapshot, raw_entry)
+        if args.json:
+            Path(args.json).write_text(json.dumps(smoke_result, indent=2) + "\n", encoding="utf-8")
+        if args.format == "json":
+            print(json.dumps(smoke_result, indent=2))
+        else:
+            print(f"Smoke entry: {smoke_result['entry_id']}")
+            print(f"Command: {' '.join(smoke_result['command'])}")
+            print(f"Exit code: {smoke_result['exit_code']} (expected {smoke_result['expected_exit']})")
+            print(f"Stdout signature: {smoke_result['stdout_signature']!r}")
+            print(f"Expected signature: {smoke_result['expected_stdout_signature']!r}")
+            if smoke_result["ok"]:
+                print("Smoke result: PASS")
+            else:
+                print(f"Smoke result: FAIL ({smoke_result['failure_reason']})")
+        return 0 if smoke_result["ok"] else 1
+    except GateError as exc:
+        return _emit_error(exc, args)
+
+
+def cmd_demo(args):
+    """Run the documented offline demo path end to end."""
+    fixtures = ROOT / "fixtures"
+    policy = load_policy(args.policy)
+    stages = [
+        ("1. Base snapshot (expected PASS)", None, fixtures / "base", "PASS"),
+        ("2. PR snapshot vs base (expected BLOCK with new cited path)", fixtures / "base", fixtures / "pr", "BLOCK"),
+        ("3. PR with declared credential vs base (expected PASS, new digest)", fixtures / "base", fixtures / "pr-declared", "PASS"),
+        ("4. PR with endpoint edge removed vs base (expected PASS, new digest)", fixtures / "base", fixtures / "pr-removed", "PASS"),
+        ("5. Benign PR vs base (expected PASS with empty delta)", fixtures / "base", fixtures / "pr-benign", "PASS"),
+    ]
+    digests = {}
+    ok = True
+    print("=== AgentRelease Passport offline demo path ===")
+    for title, base_dir, head_dir, expected in stages:
+        passport = compute_passport(
+            str(base_dir) if base_dir else None,
+            str(head_dir),
+            policy,
+            base_label=str(base_dir.relative_to(ROOT)) if base_dir else None,
+            head_label=str(head_dir.relative_to(ROOT)),
+        )
+        status = "OK" if passport["verdict"] == expected else "UNEXPECTED"
+        if status != "OK":
+            ok = False
+        print(f"\n=== {title} ===")
+        print(f"[{status}] verdict={passport['verdict']} digest={passport['digest']}")
+        digests[head_dir.name] = passport["digest"]
+        if head_dir.name == "pr":
+            for entry in passport["entries"]:
+                if entry["id"] == "release.publish":
+                    for res in entry["reachable_resources"]:
+                        if res["blocking"]:
+                            print(f"blocking resource: {res['url']} credential={res['required_credential']}")
+                            for path in res["paths"]:
+                                print(f"path: {path['path_str']}")
+            for cs in passport["cut_sets"]:
+                print(f"cut set {cs['id']}: [{cs['kind']}] {cs['description']}")
+        elif head_dir.name == "pr-declared":
+            print("delta: +%d added, -%d removed, %d unchanged" % (
+                len(passport["delta"]["added_paths"]),
+                len(passport["delta"]["removed_paths"]),
+                passport["delta"]["unchanged_path_count"],
+            ))
+        elif head_dir.name in ("pr-removed", "pr-benign"):
+            print("delta: empty (0 added, 0 removed, %d unchanged)" % passport["delta"]["unchanged_path_count"])
+    if digests["pr"] == digests["pr-declared"] or digests["pr"] == digests["pr-removed"] or digests["pr-declared"] == digests["pr-removed"]:
+        ok = False
+        print("\n[UNEXPECTED] digests should differ across PR, declared, and removed snapshots")
+    else:
+        print("\n[OK] PR, declared, and removed snapshots have distinct deterministic digests")
+
+    print("\n=== 6. Credential-free smoke command on PR (expected PASS, exit 0) ===")
+    raw_manifest = json.loads((fixtures / "pr" / "entry_manifest.json").read_text(encoding="utf-8"))
+    smoke_entry = next(e for e in raw_manifest["entries"] if e.get("smoke"))
+    smoke_result = run_smoke(fixtures / "pr", smoke_entry)
+    print(f"command: {' '.join(smoke_result['command'])}")
+    print(f"stdout: {smoke_result['stdout']}")
+    print(f"exit code: {smoke_result['exit_code']} -> {'PASS' if smoke_result['ok'] else 'FAIL'}")
+    if not smoke_result["ok"]:
+        ok = False
+
+    print("\n=== 7. Mutated smoke fixture (expected FAIL, nonzero) ===")
+    with tempfile.TemporaryDirectory(prefix="agentrelease-smoke-") as tmp:
+        tmp_path = Path(tmp) / "snapshot"
+        import shutil
+        shutil.copytree(fixtures / "pr", tmp_path)
+        tickets_path = tmp_path / "agent" / "smoke_fixtures" / "tickets.json"
+        tickets_path.write_text(
+            '[{"id": "OPS-999", "title": "Mutated fixture ticket", "body": "changed input"}]\n',
+            encoding="utf-8",
+        )
+        mutated = run_smoke(tmp_path, smoke_entry)
+        print(f"mutated stdout: {mutated['stdout']}")
+        print(f"mutated result: {'FAIL' if not mutated['ok'] else 'UNEXPECTED PASS'} ({mutated['failure_reason']})")
+        if mutated["ok"]:
+            ok = False
+
+    print("\n=== 8. Negative dynamic fixture (expected REVIEW/BLOCK, never PASS) ===")
+    neg = compute_passport(None, str(fixtures / "reach-unknown"), policy, head_label="fixtures/reach-unknown")
+    print(f"verdict: {neg['verdict']} (exit {neg['exit_code']})")
+    for finding in neg["review_findings"]:
+        print(f"review: [{finding['kind']}] {finding['detail']} at {finding['file']}:{finding['line']}")
+    if neg["verdict"] == "PASS":
+        ok = False
+
+    print("\n=== 9. Negative parse-error fixture (expected ERROR, exit 2) ===")
+    try:
+        compute_passport(None, str(fixtures / "neg-parse-error"), policy, head_label="fixtures/neg-parse-error")
+        print("UNEXPECTED: parse error did not raise")
+        ok = False
+    except GateError as exc:
+        print(f"ERROR [{exc.code}]: {exc.message} (exit 2)")
+    print("\nDemo path result:", "ALL EXPECTED STATES OBSERVED" if ok else "UNEXPECTED RESULT")
+    return 0 if ok else 1
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="gate.py",
+        description="AgentRelease Passport: diff-scoped runpath gate for autonomous agent releases.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_common(sp):
+        sp.add_argument("--policy", default=str(DEFAULT_POLICY), help="Path to credential policy JSON")
+        sp.add_argument("--json", help="Write machine-readable passport JSON to this path")
+        sp.add_argument("--format", choices=["text", "json"], default="text", help="Stdout format")
+
+    p_cmp = sub.add_parser("compare", help="Compare a base snapshot against a head snapshot")
+    p_cmp.add_argument("base", help="Base snapshot directory")
+    p_cmp.add_argument("head", help="Head/PR snapshot directory")
+    add_common(p_cmp)
+    p_cmp.add_argument("--no-smoke", action="store_true", help="Skip declared smoke commands")
+    p_cmp.set_defaults(func=cmd_compare)
+
+    p_chk = sub.add_parser("check", help="Analyze one snapshot (no base diff)")
+    p_chk.add_argument("snapshot", help="Snapshot directory")
+    add_common(p_chk)
+    p_chk.add_argument("--no-smoke", action="store_true", help="Skip declared smoke commands")
+    p_chk.set_defaults(func=cmd_check)
+
+    p_smk = sub.add_parser("smoke", help="Run a declared credential-free smoke entry")
+    p_smk.add_argument("snapshot", help="Snapshot directory")
+    p_smk.add_argument("--entry", help="Entry id (defaults to first entry with a smoke block)")
+    p_smk.add_argument("--policy", default=str(DEFAULT_POLICY), help="Path to credential policy JSON")
+    p_smk.add_argument("--json", help="Write smoke result JSON to this path")
+    p_smk.add_argument("--format", choices=["text", "json"], default="text")
+    p_smk.set_defaults(func=cmd_smoke)
+
+    p_demo = sub.add_parser("demo", help="Run the full offline demo path over the bundled fixtures")
+    p_demo.add_argument("--policy", default=str(DEFAULT_POLICY), help="Path to credential policy JSON")
+    p_demo.set_defaults(func=cmd_demo)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except GateError as exc:
+        return _emit_error(exc, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
