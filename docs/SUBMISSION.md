@@ -1,6 +1,6 @@
 # Devpost submission draft (not yet submitted)
 
-Status: **draft only**. No GitHub push, video upload, or Devpost submission was performed because the build rules forbid publishing or sending anything. The entrant must push the repository, record the 2-3 minute video from `docs/DEMO_SCRIPT.md`, upload it, verify links logged out, and submit before 2026-12-25T22:00:00Z (target 18:00Z).
+Status: **draft only**. Local artifacts are ready: `docs/demo.mp4` is a 2:47 captioned offline demo built from real CLI outputs, and `docs/screenshots/` holds SVG and PNG captures of the key states. No GitHub push, video upload, or Devpost submission was performed because the build rules forbid publishing or sending anything. The entrant must push the repository, upload `docs/demo.mp4` and screenshots if Devpost requires files, paste accessible links, verify them logged out, and submit before 2026-12-25T22:00:00Z (target 18:00Z).
 
 ## Title
 
@@ -49,8 +49,8 @@ This is supported-subset static analysis for Python, not a complete security or 
 
 - [ ] Public GitHub repository link: `<TODO: push local repo and paste URL>`
 - [x] Source, base/PR fixtures, patched variants, policy, tests, README quickstart exist locally.
-- [ ] Demo video (2-3 minutes): record from `docs/DEMO_SCRIPT.md`; upload and paste accessible link `<TODO: video URL>`.
-- [ ] Screenshots: static terminal captures exist under `docs/screenshots/` (SVG); export PNGs if Devpost requires raster images and upload.
+- [ ] Demo video (2-3 minutes): local recorded demo exists at `docs/demo.mp4` (2:47, 1920x1080, captions); upload and paste accessible link `<TODO: video URL>`.
+- [x] Screenshots: SVG and PNG captures exist under `docs/screenshots/` (base PASS, PR BLOCK, declared PASS, smoke PASS, REVIEW, ERROR); upload if Devpost requires files.
 - [x] Project description: this file.
 - [ ] Verify repository and video links logged out.
 - [ ] Confirm registered solo entrant and current Devpost fields, then submit under the entrant account before deadline.

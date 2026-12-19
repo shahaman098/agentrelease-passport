@@ -45,7 +45,7 @@
 <text x="20" y="717" fill="#e2e8f0" xml:space="preserve">+ [release.publish] publish_entry (agent/entries.py:17) -&gt; save (agent/entries.py:21) -&gt; summarize (agent/pipeline.py:30) -&gt; DispatchPlugin.fetch (agent/summarizer.py:10) -&gt; https://hooks.summarize.example/v1/dispatch (agent/config.py:8)</text>
 <text x="20" y="734" fill="#e2e8f0" xml:space="preserve"></text>
 <text x="20" y="751" fill="#86efac" xml:space="preserve">PASSPORT</text>
-<text x="20" y="768" fill="#e2e8f0" xml:space="preserve">digest: sha256:70a0aff11b1546f1119fcc65f7fe7941b464db256e90745acc8c482ecbdd5e4a</text>
+<text x="20" y="768" fill="#e2e8f0" xml:space="preserve">digest: sha256:f237eba4a49331cd69f06772f150eddd2289898870268bed2d4a1e41786d9eab</text>
 <text x="20" y="785" fill="#e2e8f0" xml:space="preserve">policy_sha256: b7b2806b5b2b915c6b14fda6db92c406d2dc730b9319e280e8dfaf39bb4c5218</text>
 <text x="20" y="802" fill="#e2e8f0" xml:space="preserve">[process exit code: 1]</text>
 </g></svg>

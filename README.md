@@ -41,7 +41,7 @@ Exit code is `0` when every expected state is observed.
 python3 -m unittest discover -s tests -v
 ```
 
-This runs the offline test suite (25 tests covering F1 to F5). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
+This runs the offline test suite (29 tests covering F1 to F5). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
 
 Targeted negative suite (F4, all offline):
 
@@ -49,7 +49,7 @@ Targeted negative suite (F4, all offline):
 python3 -m unittest tests.test_gate.TestF4Hardening -v
 ```
 
-It covers parse errors and missing/invalid manifests (exit 2 `ERROR`), an undeclared credential through an alternate nested config path (`BLOCK`), declared credential (`PASS`), endpoint removal (`PASS`), unknown dynamic import/sink (`REVIEW`), smoke fixture mutation (nonzero), renamed endpoint/function/plugin and unknown host (`BLOCK`), fixture grounding, and the check that the analyzer/engine contain no hardcoded demo names. `BUILD_NOTES.md` records what is real, mocked, and unfinished.
+It covers parse errors and missing/invalid manifests (exit 2 `ERROR`), an undeclared credential through an alternate nested config path (`BLOCK`), declared credential (`PASS`), endpoint removal (`PASS`), unknown dynamic import/sink (`REVIEW`), ambiguous branch-return values (`REVIEW`, never `PASS`), smoke fixture mutation (nonzero), renamed endpoint/function/plugin and unknown host (`BLOCK`), fixture grounding, and the check that the analyzer/engine contain no hardcoded demo names. Additional regression tests cover positional-method/keyword-URL `requests.request` and `httpx.request` sinks, unreachable short-circuit operands, returned-value helper call hops, and parallel call sites requiring a multi-action cut set. `BUILD_NOTES.md` records what is real, mocked, and unfinished.
 
 ## Walk the demo path
 
@@ -108,14 +108,14 @@ python3 gate.py compare fixtures/base fixtures/pr-declared
 echo "exit=$?"
 ```
 
-Prints `Verdict: PASS (exit 0)` and `digest: sha256:23816a42609f2adc02c28ee239ad0774407a02a36a95da9dba2657ad20a13662` (different from the PR digest `sha256:70a0aff11b1546f1119fcc65f7fe7941b464db256e90745acc8c482ecbdd5e4a`).
+Prints `Verdict: PASS (exit 0)` and `digest: sha256:75b79dc8c77c6dcbb908b05a2c0ca454ff1b487836fcb2daa84e0b5f8f862014` (different from the PR digest `sha256:f237eba4a49331cd69f06772f150eddd2289898870268bed2d4a1e41786d9eab`).
 
 ```bash
 python3 gate.py compare fixtures/base fixtures/pr-removed
 echo "exit=$?"
 ```
 
-Prints `Verdict: PASS (exit 0)`, `Delta vs base: +0 added, -0 removed, 1 unchanged`, and `digest: sha256:703accacc16495e3c3126fa12404e36f994962dd12d046fd41af3155274a9ad0`.
+Prints `Verdict: PASS (exit 0)`, `Delta vs base: +0 added, -0 removed, 1 unchanged`, and `digest: sha256:287f9bc2b14a7201495605e792265441e98e06c99f0531af3238d2bc5fbf108f`.
 
 A benign PR with no new endpoint path passes with an empty delta:
 
@@ -177,7 +177,7 @@ python3 gate.py check fixtures/reach
 
 ### 7. Architecture, limitations, and submission status
 
-See [Architecture](#architecture), [Supported Python subset](#supported-python-subset), and [Limitations](#limitations-and-scope-statement) below. `docs/DEMO_SCRIPT.md`, `docs/architecture.svg` and `docs/SUBMISSION.md` hold the demo script, static diagram, and Devpost description draft. The public repository push, demo video, screenshots, and Devpost submission are not completed in this offline build; see `BUILD_NOTES.md`.
+See [Architecture](#architecture), [Supported Python subset](#supported-python-subset), and [Limitations](#limitations-and-scope-statement) below. `docs/DEMO_SCRIPT.md`, `docs/demo.mp4`, `docs/screenshots/`, `docs/architecture.svg` and `docs/SUBMISSION.md` hold the demo script, recorded offline captioned demo, SVG/PNG screenshots, static diagram, and Devpost description draft. The public repository push, video upload, and Devpost submission are not completed in this offline build; see `BUILD_NOTES.md`.
 
 ## Architecture
 
@@ -229,9 +229,9 @@ The analyzer is intentionally **subset-scoped static analysis** for the demonstr
 - Function and method calls, including relative/absolute imports and aliases.
 - Module-level constants, literals, nested dict/list constants, `CONFIG["key"]` / `CONFIG.get("key", default)` lookups, list indexes, string concatenation and simple f-strings/formats.
 - Environment reads via `os.getenv("X", default)`, `os.environ.get("X", default)`, and `from os import getenv`; defaults are resolved with the read's `file:line`. `os.environ["X"]` without a static default becomes an unknown value; passing it to a modeled sink produces `UNKNOWN/REVIEW`.
-- Helper functions returning constants or performing sink calls; call hops cite the call site and target definition.
+- Helper functions returning constants or URLs or performing sink calls; call hops cite the call site and target definition, including returned-value helper hops.
 - Plugin registry dicts (`REGISTRY = {"name": PluginClass}`) resolved through config keys, simple class initialization (`__init__` traversal and simple instance attributes), and instance method calls. Local methods named `fetch`, `send`, `deliver`, `post`, `put`, `request`, `dispatch`, or `upload` are treated as egress boundaries: a URL argument records an endpoint edge.
-- Modeled network sinks: `urllib.request.Request`, `urllib.request.urlopen`, `requests.*`, `httpx.*`, `http.client.HTTPConnection/HTTPSConnection`, `socket.create_connection`, and `urllib.parse.urljoin` for static URL joining.
+- Modeled network sinks: `urllib.request.Request`, `urllib.request.urlopen`, `requests.*`, `httpx.*`, `http.client.HTTPConnection/HTTPSConnection`, `socket.create_connection`, and `urllib.parse.urljoin` for static URL joining. `requests.request` and `httpx.request` resolve the method and URL from positional or keyword arguments, and statically unreachable short-circuit operands are not evaluated.
 - Dynamic constructs reachable from an entry: `importlib.import_module`, `__import__`, `eval`, `exec`, `compile`, dynamic `getattr`, `subprocess.*`, `os.system`/`os.popen` produce visible `UNKNOWN/REVIEW` findings and a `REVIEW` verdict (exit 1), never PASS.
 - Unknown URL arguments to modeled sinks or egress methods also produce `UNKNOWN/REVIEW`.
 
@@ -242,7 +242,7 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - Python only. JavaScript/TypeScript/Go analyzers and non-Python config file formats (external JSON/YAML/TOML runtime configs) are out of scope; only Python dict/list config constants and environment defaults are resolved.
 - Dynamic behavior (reflection, `eval`, arbitrary runtime code, dynamic imports, metaprogramming, C extensions, external packages with runtime callbacks) is not resolved. Reachable constructs are reported as `UNKNOWN/REVIEW` instead of safe. Unreachable code is not analyzed for endpoints.
 - URLs are reported when a statically resolved URL value flows to a modeled sink or egress method. A URL literal that never flows to a modeled sink is not reported; scheduler/task queues, message brokers, database drivers, and custom SDKs not in the modeled sink list are not recognized unless their HTTP call lands on a modeled sink.
-- Inheritance and complex descriptors/properties, comprehensions, lambdas, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch conditions are resolved only when statically constant; ambiguous branch values become unknown.
+- Inheritance and complex descriptors/properties, comprehensions, lambdas, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch conditions are resolved only when statically constant; ambiguous branch values and branch-return values become unknown and are reported as `UNKNOWN/REVIEW`, never `PASS`. Multiple call sites to the same helper are tracked separately, and a minimal cut set that removes call edges must cover every route.
 - URL classification is offline and policy-based (`policy/credential_policy.json`). It does not probe the network, validate credentials, or discover paid endpoints at runtime.
 - The smoke runner executes only the command declared in the manifest, with a sanitized environment and local bundled fixtures. It validates exit code and stdout signature; it is a credential-free determinism check, not a dynamic security sandbox.
 - Authoritative semantics come from the source snapshot and policy; the gate never claims completeness beyond these supported patterns.
@@ -263,4 +263,5 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - The base/PR snapshots are hand-authored synthetic fixtures (`.example` domains, local JSON ticket fixture). They are not real production repositories. The analyzer itself is real code that parses and reasons over those files; nothing in the gate output is hardcoded to fixture names.
 - The `DispatchPlugin.fetch` body in the fixture is a minimal local stub; the analyzer treats plugin egress methods as sinks, so the endpoint edge is detected from the call and URL literal. No fixture executes network code during analysis or smoke.
 - The smoke entry really runs (`python3 -B -m agent.smoke`), reads `agent/smoke_fixtures/tickets.json`, computes a hash digest, and fails if the fixture or output signature changes. It is offline by construction.
-- Not finished: F6 demo video/screenshots and F7 public GitHub push/Devpost submission. Publishing, deploying, and recording a 2-3 minute video require actions outside the offline build rules; draft artifacts are in `docs/`. All F1-F5 checks are implemented and tested.
+- F6 local artifacts are complete: `docs/demo.mp4` is an offline 2:47 1920x1080 captioned demo recorded from real CLI outputs following the README commands, and `docs/screenshots/` holds SVG and PNG captures of the key states. The video is not uploaded.
+- Not finished: F7 public GitHub push, video upload, and Devpost submission. These require entrant account/publishing actions outside the offline build rules; `docs/SUBMISSION.md` contains the Devpost description and artifact checklist with link placeholders. All F1-F6 checks are implemented and tested.

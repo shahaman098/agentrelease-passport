@@ -27,7 +27,7 @@
 <text x="20" y="411" fill="#e2e8f0" xml:space="preserve">- [resolve_unknown] Replace or guard the reachable unknown_sink at dyn/entry.py:11 so it becomes statically resolvable (unresolved URL passed to urllib.request.urlopen: environment variable RUNTIME_CALLBACK_URL has no static default)</text>
 <text x="20" y="428" fill="#e2e8f0" xml:space="preserve"></text>
 <text x="20" y="445" fill="#86efac" xml:space="preserve">PASSPORT</text>
-<text x="20" y="462" fill="#e2e8f0" xml:space="preserve">digest: sha256:6d9a7d890ddaea9e5caf302b8a0b0d11692559f488534099efc8701a85d15b8f</text>
+<text x="20" y="462" fill="#e2e8f0" xml:space="preserve">digest: sha256:5d11dd991ec2a0ce9aa75a7abcdba06e62755b6dfd79b7f32195546077feb8b2</text>
 <text x="20" y="479" fill="#e2e8f0" xml:space="preserve">policy_sha256: b7b2806b5b2b915c6b14fda6db92c406d2dc730b9319e280e8dfaf39bb4c5218</text>
 <text x="20" y="496" fill="#e2e8f0" xml:space="preserve">[process exit code: 1]</text>
 </g></svg>

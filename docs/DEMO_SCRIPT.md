@@ -1,6 +1,6 @@
 # Demo video script (target length 2:30)
 
-This script follows only commands that exist in `README.md`. It shows no network access and no credentials. The video itself has not been recorded in this offline build; record it in a terminal at 100% zoom with a large monospace font.
+This script follows only commands that exist in `README.md`. It shows no network access and no credentials. The recorded offline demo is `docs/demo.mp4` (2:47, 1920x1080, on-screen captions, built from real CLI outputs); the timed section labels below are the target script, with output readability expanded in the recording. Uploading/publishing the video remains an entrant account step in `docs/SUBMISSION.md`.
 
 ## 0:00 - 0:15 | Title and problem (15s)
 
@@ -62,7 +62,7 @@ python3 gate.py compare fixtures/base fixtures/pr-benign
 ```
 
 Narration:
-"Declaring webhook_signing flips the verdict to PASS with digest sha256:23816a42.... Removing the endpoint edge also flips to PASS with a different digest sha256:703accac.... The delta against base is empty for the removal and for the benign PR. Identical inputs give identical digests; the declaration copy changes the digest."
+"Declaring webhook_signing flips the verdict to PASS with digest sha256:75b79dc8.... Removing the endpoint edge also flips to PASS with a different digest sha256:287f9bc2.... The delta against base is empty for the removal and for the benign PR. Identical inputs give identical digests; the declaration copy changes the digest."
 
 ## 1:50 - 2:15 | Credential-free smoke test and mutation (25s)
 

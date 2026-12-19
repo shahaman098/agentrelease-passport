@@ -354,6 +354,81 @@ class TestF2Reachability(unittest.TestCase):
             kinds = {f["kind"] for f in passport["review_findings"]}
             self.assertIn("unknown_sink", kinds)
 
+    def test_request_keyword_url_blocks_and_short_circuit_ignores_unreachable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "request-keyword-url"
+            manifest = {
+                "schema": 1,
+                "entries": [
+                    {"id": "review.run", "module": "probe.entry", "function": "run", "declared_credentials": []}
+                ],
+            }
+            write_file(snap / "entry_manifest.json", json.dumps(manifest))
+            write_file(snap / "probe" / "__init__.py", '"""Request fixture."""\n')
+            entry = snap / "probe" / "entry.py"
+            for import_line, client in (("import requests", "requests"), ("import httpx", "httpx")):
+                for expr in (
+                    f'{client}.request("POST", url="https://hooks.slack.com/services/review/request")',
+                    f'{client}.request("POST", "https://hooks.slack.com/services/review/positional")',
+                    f'{client}.request(method="POST", url="https://hooks.slack.com/services/review/keywords")',
+                ):
+                    entry.write_text(
+                        f"{import_line}\n\n\ndef run():\n    return {expr}\n",
+                        encoding="utf-8",
+                    )
+                    blocked = check(snap)
+                    self.assertEqual(blocked["verdict"], "BLOCK")
+                    self.assertEqual(blocked["blocking_findings"][0]["credential"], "slack_webhook")
+
+            short = Path(tmp) / "short-circuit"
+            write_file(short / "entry_manifest.json", json.dumps(manifest))
+            write_file(short / "probe" / "__init__.py", '"""Short-circuit fixture."""\n')
+            write_file(
+                short / "probe" / "entry.py",
+                'import urllib.request\n\n\n'
+                'def run():\n'
+                '    return False and urllib.request.urlopen("https://hooks.slack.com/services/review/unreachable")\n',
+            )
+            passed = check(short)
+            self.assertEqual(passed["verdict"], "PASS")
+            self.assertEqual(passed["exit_code"], 0)
+
+    def test_returned_helper_url_retains_call_hop_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "fresh-chain"
+            write_file(
+                snap / "entry_manifest.json",
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "entries": [
+                            {"id": "review.run", "module": "probe.entry", "function": "run", "declared_credentials": []}
+                        ],
+                    }
+                ),
+            )
+            write_file(snap / "probe" / "__init__.py", '"""Fresh chain fixture."""\n')
+            write_file(
+                snap / "probe" / "helpers.py",
+                'import os\n\n\n'
+                'def destination():\n'
+                '    return os.getenv("REVIEW_CHAIN_URL", "https://admin.review.example/v2/env")\n',
+            )
+            write_file(
+                snap / "probe" / "entry.py",
+                'import urllib.request\n'
+                'from .helpers import destination as choose\n\n\n'
+                'def run():\n'
+                '    target = choose()\n'
+                '    return urllib.request.urlopen(target)\n',
+            )
+            blocked = check(snap)
+            self.assertEqual(blocked["verdict"], "BLOCK")
+            path_str = blocked["blocking_findings"][0]["path_str"]
+            self.assertIn("destination (probe/entry.py:6)", path_str)
+            self.assertIn("urlopen (probe/entry.py:7)", path_str)
+            self.assertIn("probe/helpers.py:5", path_str)
+
 
 class TestF3DiffPassportsCutSets(unittest.TestCase):
     def test_delta_lists_only_new_cited_path(self):
@@ -477,6 +552,56 @@ class TestF3DiffPassportsCutSets(unittest.TestCase):
             extra_passport = compare(FIXTURES / "base", extra)
             self.assertEqual(extra_passport["verdict"], "PASS")
             self.assertNotEqual(extra_passport["digest"], compare(FIXTURES / "base", FIXTURES / "pr-declared")["digest"])
+
+    def test_parallel_call_sites_produce_distinct_paths_and_multi_action_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "parallel-calls"
+            write_file(
+                snap / "entry_manifest.json",
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "entries": [
+                            {"id": "review.run", "module": "probe.entry", "function": "run", "declared_credentials": []}
+                        ],
+                    }
+                ),
+            )
+            write_file(snap / "probe" / "__init__.py", '"""Parallel calls fixture."""\n')
+            source = (
+                'import urllib.request\n\n\n'
+                'def relay():\n'
+                '    return urllib.request.urlopen("https://hooks.slack.com/services/review/shared")\n\n\n'
+                'def run():\n'
+                '    relay()\n'
+                '    relay()\n'
+            )
+            write_file(snap / "probe" / "entry.py", source)
+            blocked = check(snap)
+            self.assertEqual(blocked["verdict"], "BLOCK")
+            entry = entry_by_id(blocked, "review.run")
+            self.assertEqual(len(entry["reachable_resources"][0]["paths"]), 2)
+            self.assertFalse(
+                any(
+                    len(cs["actions"]) == 1 and cs["actions"][0].get("callee_label") == "relay"
+                    for cs in blocked["cut_sets"]
+                )
+            )
+            relay_multi = [
+                cs
+                for cs in blocked["cut_sets"]
+                if len(cs["actions"]) == 2 and all(a.get("callee_label") == "relay" for a in cs["actions"])
+            ]
+            self.assertEqual(len(relay_multi), 1)
+            self.assertEqual({a["edge"]["line"] for a in relay_multi[0]["actions"]}, {9, 10})
+
+            first_cut = copy_snapshot(snap, tmp, "parallel-first-cut")
+            (first_cut / "probe" / "entry.py").write_text(
+                source.replace("    relay()\n    relay()\n", "    relay()\n"),
+                encoding="utf-8",
+            )
+            delta = compare(snap, first_cut)["delta"]
+            self.assertEqual(len(delta["removed_paths"]), 1)
 
 
 class TestF4Hardening(unittest.TestCase):
@@ -696,6 +821,37 @@ class TestF4Hardening(unittest.TestCase):
             )
             result = check(snap)
             self.assertEqual(result["verdict"], "REVIEW")
+            self.assertIn("unknown_sink", {f["kind"] for f in result["review_findings"]})
+
+    def test_ambiguous_branch_return_is_review_never_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "branch-return"
+            write_file(
+                snap / "entry_manifest.json",
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "entries": [
+                            {"id": "review.run", "module": "probe.entry", "function": "run", "declared_credentials": []}
+                        ],
+                    }
+                ),
+            )
+            write_file(snap / "probe" / "__init__.py", '"""Branch return fixture."""\n')
+            write_file(
+                snap / "probe" / "entry.py",
+                'import urllib.request\n\n\n'
+                'def choose(flag):\n'
+                '    if flag:\n'
+                '        return "https://hooks.slack.com/services/review/branch"\n'
+                '    else:\n'
+                '        return "https://api.github.com/repos/example/example/issues"\n\n\n'
+                'def run(flag):\n'
+                '    return urllib.request.urlopen(choose(flag))\n',
+            )
+            result = check(snap)
+            self.assertEqual(result["verdict"], "REVIEW")
+            self.assertEqual(result["exit_code"], 1)
             self.assertIn("unknown_sink", {f["kind"] for f in result["review_findings"]})
 
     def test_smoke_fixture_mutation_returns_nonzero(self):

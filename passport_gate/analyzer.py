@@ -170,7 +170,9 @@ class Ctx:
         self.returns = []
 
     def branch(self, env):
-        return Ctx(self.module, env, self.file, self.func, self.path, self.active)
+        ctx = Ctx(self.module, env, self.file, self.func, self.path, self.active)
+        ctx.returns = self.returns
+        return ctx
 
 
 class _ReturnSignal(Exception):
@@ -194,7 +196,26 @@ def format_path(path):
 
 
 def path_key_for(path):
-    return " > ".join(hop["target"] for hop in path)
+    return " > ".join(f"{hop['target']}@{hop['file']}:{hop['line']}" for hop in path)
+
+
+def _with_provenance(val, prov_path):
+    extra = dict(val.extra)
+    if not extra.get("prov_path"):
+        extra["prov_path"] = list(prov_path)
+    return Val(val.kind, val.value, val.origin, val.via, extra=extra)
+
+
+def _merge_provenance(val, base_path):
+    prov_path = val.extra.get("prov_path") if val is not None else None
+    base = list(base_path)
+    if not prov_path:
+        return base
+    prov = list(prov_path)
+    common = 0
+    while common < len(prov) and common < len(base) and prov[common] == base[common]:
+        common += 1
+    return base[:common] + prov[common:] + base[common:]
 
 
 def _collect_target_names(target, out):
@@ -589,23 +610,26 @@ class Analyzer:
                     return const(+operand.value, origin)
             return unknown("non-constant unary expression", origin)
         if isinstance(node, ast.BoolOp):
-            vals = [self.eval_expr(v, ctx) for v in node.values]
             if isinstance(node.op, ast.Or):
-                for val in vals:
-                    truth = truthiness(val)
+                last = const(None, origin)
+                for value_node in node.values:
+                    last = self.eval_expr(value_node, ctx)
+                    truth = truthiness(last)
                     if truth is True:
-                        return val
+                        return last
                     if truth is None:
                         return unknown("ambiguous 'or' expression", origin)
-                return vals[-1]
+                return last
             if isinstance(node.op, ast.And):
-                for val in vals:
-                    truth = truthiness(val)
+                last = const(None, origin)
+                for value_node in node.values:
+                    last = self.eval_expr(value_node, ctx)
+                    truth = truthiness(last)
                     if truth is False:
-                        return val
+                        return last
                     if truth is None:
                         return unknown("ambiguous 'and' expression", origin)
-                return vals[-1]
+                return last
             return unknown("unsupported boolean operator", origin)
         if isinstance(node, ast.Compare):
             left = self.eval_expr(node.left, ctx)
@@ -977,13 +1001,14 @@ class Analyzer:
             return ctx.path + [hop] if ctx.path is not None else None
 
         def get_url_arg():
-            if dotted.endswith(".request") and len(args) >= 2:
+            if dotted.endswith(".request"):
                 # requests.request(method, url, ...) / httpx.request(method, url, ...)
-                method_val = args[0]
-                if method_val.kind == "const" and isinstance(method_val.value, str) and method_val.value.upper() in (
-                    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"
-                ):
+                if len(args) >= 2:
                     return args[1]
+                for key in ("url", "endpoint", "uri"):
+                    if key in kwargs:
+                        return kwargs[key]
+                return None
             if args:
                 return args[0]
             for key in ("url", "endpoint", "uri"):
@@ -1238,7 +1263,10 @@ class Analyzer:
         path2 = ctx.path + [hop] if ctx.path is not None else None
         active2 = set(ctx.active) | {finfo.qid}
         returns = self.execute_function(finfo, env, path2, active2)
-        return self.choose_return(returns, origin)
+        result = self.choose_return(returns, origin)
+        if ctx.path is not None:
+            result = _with_provenance(result, path2)
+        return result
 
     def instantiate_class(self, class_val, args, kwargs, ctx, node):
         origin = (ctx.file, getattr(node, "lineno", 1))
@@ -1303,13 +1331,18 @@ class Analyzer:
         env = self.bind_params(finfo, args, kwargs, bound_self)
         active2 = set(ctx.active) | {finfo.qid}
         returns = self.execute_function(finfo, env, call_path, active2)
-        return self.choose_return(returns, origin)
+        result = self.choose_return(returns, origin)
+        if ctx.path is not None:
+            result = _with_provenance(result, call_path)
+        return result
 
     # --------------------------------------------------------------- findings
     def record_endpoint(self, ctx, node, url_val, path_override=None):
         base_path = path_override if path_override is not None else ctx.path
         if base_path is None:
             return
+        if path_override is not None:
+            base_path = _merge_provenance(url_val, path_override[:-1]) + [path_override[-1]]
         url = url_val.value
         origin = url_val.origin or (ctx.file, getattr(node, "lineno", 1))
         classification = self.policy.classify(url)
