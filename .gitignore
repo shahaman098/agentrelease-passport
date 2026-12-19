@@ -17,3 +17,7 @@ COMPARATIVE_DIGEST.md
 FEATURES.json
 REVIEW_FEEDBACK.md
 FEEDBACK.md
+
+# Python caches
+__pycache__/
+*.pyc
