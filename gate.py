@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 from passport_gate.engine import compute_passport, render_text  # noqa: E402
 from passport_gate.errors import GateError  # noqa: E402
 from passport_gate.policy import load_policy  # noqa: E402
+from passport_gate.repair import repair  # noqa: E402
 from passport_gate.smoke import run_smoke  # noqa: E402
 
 DEFAULT_POLICY = ROOT / "policy" / "credential_policy.json"
@@ -93,6 +94,29 @@ def cmd_smoke(args):
         return 0 if smoke_result["ok"] else 1
     except GateError as exc:
         return _emit_error(exc, args)
+
+
+def cmd_repair(args):
+    from ai_client import model_client  # only this command uses the network
+
+    ask = model_client(args.model)
+    record = {"model": ask.model, **repair(None if args.base == "none" else args.base, args.head, load_policy(args.policy), ask)}
+    if args.json:
+        Path(args.json).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    if args.format == "json":
+        print(json.dumps(record, indent=2))
+    else:
+        print(f"Before: {record['before']}   Model: {record['model']}")
+        for number, attempt in enumerate(record["attempts"], 1):
+            result = attempt["result"]
+            print(f"\nAttempt {number}: {'ACCEPTED' if result['accepted'] else 'REJECTED'} (gate says {result['verdict']})")
+            print(f"  AI: {attempt['explanation']}")
+            for reason in result["reasons"]:
+                print(f"  Gate: {reason}")
+            for edit in attempt["edits"]:
+                print(f"  Edit {edit['file']}\n    - {edit['find']!r}\n    + {edit['replace']!r}")
+        print("\nNothing was changed on disk. A person reviews and applies the fix.")
+    return 0 if record["accepted"] else 1
 
 
 def cmd_demo(args):
@@ -224,6 +248,13 @@ def build_parser():
     p_smk.add_argument("--json", help="Write smoke result JSON to this path")
     p_smk.add_argument("--format", choices=["text", "json"], default="text")
     p_smk.set_defaults(func=cmd_smoke)
+
+    p_fix = sub.add_parser("repair", help="Ask an AI model for a fix and let the gate check it")
+    p_fix.add_argument("base", help="Base snapshot directory, or none")
+    p_fix.add_argument("head", help="Head/PR snapshot directory")
+    p_fix.add_argument("--model", help="Model name (defaults to AI_MODEL)")
+    add_common(p_fix)
+    p_fix.set_defaults(func=cmd_repair)
 
     p_demo = sub.add_parser("demo", help="Run the full offline demo path over the bundled fixtures")
     p_demo.add_argument("--policy", default=str(DEFAULT_POLICY), help="Path to credential policy JSON")

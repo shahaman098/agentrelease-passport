@@ -612,24 +612,26 @@ class Analyzer:
         if isinstance(node, ast.BoolOp):
             if isinstance(node.op, ast.Or):
                 last = const(None, origin)
+                ambiguous = False
                 for value_node in node.values:
                     last = self.eval_expr(value_node, ctx)
                     truth = truthiness(last)
                     if truth is True:
-                        return last
+                        return unknown("ambiguous 'or' expression", origin) if ambiguous else last
                     if truth is None:
-                        return unknown("ambiguous 'or' expression", origin)
-                return last
+                        ambiguous = True
+                return unknown("ambiguous 'or' expression", origin) if ambiguous else last
             if isinstance(node.op, ast.And):
                 last = const(None, origin)
+                ambiguous = False
                 for value_node in node.values:
                     last = self.eval_expr(value_node, ctx)
                     truth = truthiness(last)
                     if truth is False:
-                        return last
+                        return unknown("ambiguous 'and' expression", origin) if ambiguous else last
                     if truth is None:
-                        return unknown("ambiguous 'and' expression", origin)
-                return last
+                        ambiguous = True
+                return unknown("ambiguous 'and' expression", origin) if ambiguous else last
             return unknown("unsupported boolean operator", origin)
         if isinstance(node, ast.Compare):
             left = self.eval_expr(node.left, ctx)

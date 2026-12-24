@@ -1,56 +1,45 @@
-# Devpost submission draft (not yet submitted)
+# Devpost submission: SLAY HACKS 2026
 
-Status: **draft only**. Local artifacts are ready: `docs/demo.mp4` is a 2:47 captioned offline demo built from real CLI outputs, and `docs/screenshots/` holds SVG and PNG captures of the key states. No GitHub push, video upload, or Devpost submission was performed because the build rules forbid publishing or sending anything. The entrant must push the repository, upload `docs/demo.mp4` and screenshots if Devpost requires files, paste accessible links, verify them logged out, and submit before 2026-12-25T22:00:00Z (target 18:00Z).
+DRAFT, not submitted. Closes 25 December 2026, 22:00 GMT (official page read 24 December).
 
-## Title
+- **Name:** AgentRelease Passport
+- **Tagline:** Passport control for AI agent code: see where a pull request can send your data before you ship it.
+- **Repository:** https://github.com/shahaman098/agentrelease-passport
+- **Live demo:** [ ]
+- **Video:** [ ]
+- **Built with:** Python, Pyodide, JavaScript, HTML, CSS, GPT-5.4 mini, Claude Sonnet 5.6, Gemini 3 Flash
 
-AgentRelease Passport: Diff-Scoped Runpath Gate for Autonomous Agent Releases
+## Inspiration
+AI agents read tickets, files and messages. One new web address in a pull request can send all of that somewhere new. The address may sit in a config file, five steps away from the code that uses it, so a reviewer can easily miss it.
 
-## Tagline
+## What it does
+AgentRelease Passport compares a pull request with the last release and answers one question: **what can this agent reach now that it couldn't before?**
 
-Offline release gate that turns a Python agent PR diff into a source-cited reachability passport, PASS or BLOCK verdict, and minimal patch suggestion.
+- **It stops routes nobody approved.** You see the whole path, and each step links to its line.
+- **It says when it doesn't know.** If code picks its destination while running, the gate asks for a person instead of guessing.
+- **It gets an AI to suggest a fix, then checks the fix.** Rejected fixes go back to the model with the reason.
 
-## Description
+It is for small teams that ship AI agents and don't have a security reviewer for every change.
 
-### Problem
+## How we use AI
+A language model writes the fix. The gate, which is ordinary code, decides whether it counts. The model can't approve its own credential, change the rules, open a new route or hide the old one. Its code is never run, and a person applies the result.
 
-Security reviewers on small teams inspect an agent pull request and run a demo once, but configuration indirection, plugin loading, and helper calls hide which external resources become reachable. They also cannot consistently record whether an entry point still runs without credentials, so review notes are subjective and hard to compare across releases.
+We tested three models on two broken pull requests, three times each. On the hidden webhook, 2 of 9 first fixes were accepted, and 8 of 9 within three tries. On the easier case, all 9 passed first time. It is a small test on made-up code. Most first rejections were for leaving the blocked address in the source, a strict rule our instructions to the model did not mention.
 
-### What it does
+## How we built it
+The gate reads Python code without running it, and follows calls, imports, config values and plugins from each entry point to a web address. It uses only Python's standard library, so the same code runs on the command line and in the demo page through Pyodide. There are 40 tests, including one for each way we thought an AI could fake a fix.
 
-AgentRelease Passport takes a base snapshot, a PR snapshot, an entry manifest, and an offline URL credential policy. It parses Python with `ast`, follows declared entries through functions, methods, imports, config dicts, environment defaults, plugin registries, and simple class initialization, and records every external endpoint edge with `file:line` provenance. It then produces:
+## Challenges
+Checking a fix was harder than asking for one. Renaming a method was enough to hide a route from the gate, so we added a rule that the blocked address must be gone from the code.
 
-- a diff-scoped delta between base and PR reachability,
-- a per-entry passport with reachable resources, resource classes, required versus declared credential classes, smoke invocation, expected exit signature, and verdict,
-- minimal blocking cut sets and patch suggestions: declare the missing credential or remove/guard the endpoint edge,
-- a deterministic digest and both human text and machine JSON output,
-- fail-closed ERROR for malformed/missing manifests and parse errors, and UNKNOWN/REVIEW for reachable dynamic constructs or ambiguous sinks.
+## What we learned
+A confident explanation from a model says little about whether its fix is right. A small, strict checker makes the model much more useful.
 
-The bundled demo PR adds `release.publish -> save -> summarize -> DispatchPlugin.fetch -> https://hooks.summarize.example/v1/dispatch` with `webhook_signing` undeclared. Base is PASS, PR is BLOCK with the cited path, declaring `webhook_signing` is PASS with a new digest, and removing the endpoint edge is PASS with a different digest. The credential-free smoke command exits 0 with `TRIAGE_SMOKE_OK tickets=3 digest=98f7931167ee` and fails when the local fixture is mutated.
+## What's next
+Following functions that are chosen at runtime, a GitHub Action, and support for TypeScript.
 
-### How it works
+## Limits
+It covers a subset of Python and is not a security guarantee. It can miss a route when a function is chosen at runtime. The README lists the known gaps. The example agent is made up, and the demo page replays recorded model replies while checking them live.
 
-Python standard library only. `gate.py` drives `passport_gate/analyzer.py` (AST reachability and provenance), `passport_gate/policy.py` (offline URL rule classification), `passport_gate/engine.py` (diff, passport, cut sets, digest, rendering), and `passport_gate/smoke.py` (sanitized offline smoke runner). See `README.md` and `docs/architecture.svg`.
-
-### Judge run instructions
-
-```bash
-python3 gate.py demo
-python3 -m unittest discover -s tests -v
-```
-
-No API keys, private accounts, packages, or network access are required. Outputs and exact expected states are documented in `README.md`.
-
-### Supported subset and limitations
-
-This is supported-subset static analysis for Python, not a complete security or soundness guarantee. JavaScript/TypeScript/Go, external JSON/YAML/TOML configs, reflection/eval/dynamic imports, and live credential validation are out of scope. Reachable dynamic constructs are reported as UNKNOWN/REVIEW and never PASS. See the Limitations section in `README.md`.
-
-## Required artifacts checklist
-
-- [ ] Public GitHub repository link: `<TODO: push local repo and paste URL>`
-- [x] Source, base/PR fixtures, patched variants, policy, tests, README quickstart exist locally.
-- [ ] Demo video (2-3 minutes): local recorded demo exists at `docs/demo.mp4` (2:47, 1920x1080, captions); upload and paste accessible link `<TODO: video URL>`.
-- [x] Screenshots: SVG and PNG captures exist under `docs/screenshots/` (base PASS, PR BLOCK, declared PASS, smoke PASS, REVIEW, ERROR); upload if Devpost requires files.
-- [x] Project description: this file.
-- [ ] Verify repository and video links logged out.
-- [ ] Confirm registered solo entrant and current Devpost fields, then submit under the entrant account before deadline.
+## Built with AI help
+AI coding tools helped write the code, tests and text. The video uses a synthetic voice.

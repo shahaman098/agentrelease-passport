@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentRelease Passport</title>
+<meta name="description" content="Passport control for AI agent code: see every new place a pull request can reach before you ship it.">
+<style>
+:root{--paper:#f3f5ef;--card:#fff;--ink:#17263a;--mute:#5b6878;--line:#d5dbd3;--navy:#1d3b63;--stop:#b3261e;--stopbg:#fbeae8;--go:#1c6b43;--gobg:#e5f3ea;--ask:#8a5a00;--askbg:#fdf2d9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1200px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.12;letter-spacing:-.02em;margin:0 0 10px;max-width:32ch}
+h2{font-size:18px;margin:0 0 10px}
+p{margin:0 0 12px}
+.lead{max-width:66ch;color:var(--mute);font-size:17px}
+.name{font-weight:650;color:var(--navy);margin-bottom:14px}
+.cases{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 16px}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 14px}
+button:hover:not(:disabled){border-color:var(--navy)}
+button:focus-visible,textarea:focus-visible{outline:3px solid #7fa6d8;outline-offset:1px}
+button:disabled{opacity:.55;cursor:default}
+.cases button[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+button.main{background:var(--navy);color:#fff;border-color:var(--navy);font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;min-width:0}
+.card+.card{margin-top:18px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.tabs button{padding:5px 10px;font-size:14px}
+.tabs button[aria-pressed=true]{border-color:var(--navy);box-shadow:inset 0 -2px var(--navy)}
+.tabs .new::after{content:" changed";color:var(--ask);font-size:12px}
+textarea{width:100%;height:430px;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:12px;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);background:#fbfcfa;white-space:pre;overflow:auto;tab-size:4}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.stamp{display:inline-block;border:3px solid;border-radius:8px;padding:4px 16px;font-weight:800;font-size:26px;letter-spacing:.04em;transform:rotate(-2deg);margin:4px 0 14px}
+.BLOCK,.ERROR{color:var(--stop)}.PASS{color:var(--go)}.REVIEW{color:var(--ask)}
+.route{list-style:none;margin:14px 0 4px;padding:0}
+.route li{position:relative;padding:0 0 14px 24px;overflow-wrap:anywhere}
+.route li::before{content:"";position:absolute;left:4px;top:7px;width:10px;height:10px;border-radius:50%;background:var(--navy)}
+.route li:not(:last-child)::after{content:"";position:absolute;left:8px;top:17px;bottom:-7px;width:2px;background:var(--line)}
+.route li:last-child::before{background:var(--stop)}
+.route button{display:inline;padding:0;border:0;background:none;color:var(--navy);text-decoration:underline;font-size:14px}
+.try{border-radius:10px;padding:14px;margin-top:12px}
+.try.no{background:var(--stopbg)}.try.yes{background:var(--gobg)}
+.try b{display:block;margin-bottom:4px}
+pre{margin:8px 0 0;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.del{color:var(--stop)}.add{color:var(--go)}
+.small{font-size:14px;color:var(--mute)}
+summary{cursor:pointer;font-size:14px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}textarea{height:300px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="name">AgentRelease Passport</div>
+  <h1>Passport control for AI agent code</h1>
+  <p class="lead">A small pull request can quietly give an AI agent a new place to send your data. This gate traces routes from the agent's entry points to the outside world, stops the ones nobody approved, and checks any fix an AI suggests.</p>
+  <div class="cases" role="group" aria-label="Example pull requests">
+    <button data-case="pr" aria-pressed="true">Hidden webhook</button>
+    <button data-case="reach-unknown" aria-pressed="false">Destination chosen at runtime</button>
+    <button data-case="pr-benign" aria-pressed="false">Safe change</button>
+  </div>
+  <div class="grid">
+    <section class="card" aria-label="Code">
+      <h2 id="codeTitle">The pull request</h2>
+      <div class="tabs" id="tabs"></div>
+      <textarea id="code" spellcheck="false" aria-label="File contents"></textarea>
+      <div class="row"><button class="main" id="check" disabled>Check this code</button><button id="reset">Undo my edits</button><span class="small">Edit anything. The verdict is worked out from your code.</span></div>
+    </section>
+    <div>
+      <section class="card" aria-live="polite"><h2>Verdict</h2><div id="verdict"><p class="small">Loading Python in your browser. This takes a few seconds the first time.</p></div></section>
+      <section class="card" id="aiCard" hidden>
+        <h2>AI repair, checked by the gate</h2>
+        <p class="small" id="aiNote"></p>
+        <button class="main" id="ai">Ask the AI for a fix</button>
+        <div id="tries" aria-live="polite"></div>
+      </section>
+    </div>
+  </div>
+  <p class="small" style="margin-top:22px">Everything runs in this page, and your code is not uploaded. The example agent is made up. This is static analysis of a subset of Python, not a security guarantee.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
+let bundle,py,kase='pr',files={},current;
+const BRIDGE=`
+import json, shutil, sys
+from pathlib import Path
+sys.path.insert(0, "/app")
+from passport_gate.engine import compute_passport
+from passport_gate.errors import GateError
+from passport_gate.policy import load_policy
+from passport_gate import repair as R
+policy = load_policy("/app/policy.json")
+def _write(files):
+    shutil.rmtree("/work", ignore_errors=True)
+    for name, text in files.items():
+        p = Path("/work") / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+def check(files, base):
+    _write(json.loads(files))
+    try:
+        p = compute_passport(base or None, "/work", policy, run_smoke_tests=False)
+        return json.dumps({"verdict": p["verdict"], "reasons": R.reasons(p), "passport": p})
+    except GateError as e:
+        return json.dumps({"verdict": "ERROR", "reasons": [e.message]})
+def judge(files, base, edits):
+    _write(json.loads(files))
+    try:
+        before = compute_passport(base or None, "/work", policy, run_smoke_tests=False)
+        return json.dumps(R.judge(base or None, "/work", policy, before, json.loads(edits)))
+    except GateError as e:
+        return json.dumps({"accepted": False, "verdict": "ERROR", "reasons": [e.message]})
+`;
+const basePath=()=>kase==='reach-unknown'?'':'/base';
+const call=(fn,...args)=>{const f=py.globals.get(fn);try{return JSON.parse(f(...args))}finally{f.destroy()}};
+const changed=name=>kase!=='reach-unknown'&&bundle.snapshots.base[name]!==bundle.snapshots[kase][name];
+
+function loadCase(name){
+  kase=name;files={...bundle.snapshots[name]};
+  document.querySelectorAll('[data-case]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.case===name));
+  const list=Object.keys(files);
+  open(list.find(f=>f.endsWith('summarizer.py'))||list.find(f=>f.endsWith('entry.py'))||list.find(f=>f.endsWith('pipeline.py')));
+  if(py)run();
+}
+function open(name,line){
+  current=name;const tabs=$('#tabs');tabs.replaceChildren();
+  for(const f of Object.keys(files)){
+    if(f.endsWith('__init__.py'))continue;
+    const b=el('button',f.split('/').pop(),changed(f)?'new':'');b.title=f;b.setAttribute('aria-pressed',f===name);b.onclick=()=>open(f);tabs.append(b);
+  }
+  const t=$('#code');t.value=files[name];
+  if(line){const rows=t.value.split('\n'),start=rows.slice(0,line-1).join('\n').length+(line>1?1:0);t.focus();t.setSelectionRange(start,start+rows[line-1].length);t.scrollTop=Math.max(0,(line-6)*21)}
+}
+function run(){
+  $('#tries').replaceChildren();
+  const r=call('check',JSON.stringify(files),basePath()),v=$('#verdict');v.replaceChildren(el('div',{BLOCK:'STOPPED',PASS:'CLEARED',REVIEW:'NEEDS A PERSON',ERROR:'CANNOT CHECK'}[r.verdict],'stamp '+r.verdict));
+  const p=r.passport;
+  if(r.verdict==='PASS'){
+    v.append(el('p','Every route the gate found out of this code is approved.'));
+  }else if(r.verdict==='ERROR'){v.append(el('p',r.reasons[0]))}
+  else{
+    for(const e of p.entries)for(const res of e.reachable_resources)if(res.blocking)for(const path of res.paths){
+      const line=el('p');line.append(e.id+' can now reach ',el('strong',res.url),`. It needs the credential "${res.required_credential}", and nobody approved that.`);v.append(line);
+      const ol=el('ol',null,'route');
+      for(const hop of path.path){const li=el('li',hop.label+' ');const b=el('button',`${hop.file}:${hop.line}`);b.onclick=()=>open(hop.file,hop.line);li.append(b);ol.append(li)}
+      v.append(ol);
+    }
+    for(const f of p.review_findings){const q=el('p',`Cannot be traced: ${f.detail} `);const b=el('button',`${f.file}:${f.line}`);b.onclick=()=>open(f.file,f.line);q.append(b);v.append(q)}
+  }
+  const rec=bundle.recorded[kase];
+  $('#aiCard').hidden=!rec||r.verdict==='PASS'||r.verdict==='ERROR';
+  if(rec)$('#aiNote').textContent=`These are recorded replies from ${rec.model}, so no key is needed. The gate checks each one now, against the code on this page.`;
+  $('#ai').disabled=false;
+}
+async function ask(){
+  $('#ai').disabled=true;const box=$('#tries');box.replaceChildren();
+  const now=JSON.stringify(files),mine=kase;
+  for(const [i,a] of bundle.recorded[kase].attempts.entries()){
+    const r=call('judge',now,basePath(),JSON.stringify(a.edits));
+    const d=el('div',null,'try '+(r.accepted?'yes':'no'));
+    d.append(el('b',`Attempt ${i+1}: ${r.accepted?'accepted':'rejected'}`),el('p','AI: '+a.explanation));
+    for(const why of r.reasons)d.append(el('p','Gate: '+why));
+    const more=el('details');more.append(el('summary','See the change'));
+    for(const e of a.edits){const pre=el('pre');pre.append(el('span',e.file+'\n'),el('span',e.find.trimEnd().split('\n').map(x=>'- '+x).join('\n')+'\n','del'),el('span',e.replace?e.replace.trimEnd().split('\n').map(x=>'+ '+x).join('\n'):'','add'));more.append(pre)}
+    d.append(more);
+    if(r.accepted){const b=el('button','Apply this fix and check again');b.style.marginTop='10px';b.onclick=()=>{for(const e of a.edits)files[e.file]=files[e.file].replace(e.find,()=>e.replace);open(a.edits[0].file);run()};d.append(b)}
+    box.append(d);
+    if(r.accepted)return;
+    await new Promise(z=>setTimeout(z,700));if(kase!==mine)return;
+  }
+  box.append(el('p','No recorded fix fits your edited code. Undo your edits, or run the live version: python3 gate.py repair.','small'));
+}
+$('#code').oninput=e=>{files[current]=e.target.value};
+$('#check').onclick=run;$('#ai').onclick=ask;$('#reset').onclick=()=>loadCase(kase);
+document.querySelectorAll('[data-case]').forEach(b=>b.onclick=()=>bundle&&loadCase(b.dataset.case));
+(async()=>{
+  try{
+    bundle=await(await fetch('bundle.json')).json();loadCase('pr');
+    const p=await loadPyodide();
+    const put=(root,tree)=>{for(const [n,t] of Object.entries(tree)){const path=root+'/'+n;p.FS.mkdirTree(path.slice(0,path.lastIndexOf('/')));p.FS.writeFile(path,t)}};
+    put('/app/passport_gate',bundle.gate);p.FS.writeFile('/app/policy.json',bundle.policy);put('/base',bundle.snapshots.base);
+    p.runPython(BRIDGE);py=p;$('#check').disabled=false;run();
+  }catch(e){$('#verdict').replaceChildren(el('p','The page could not start Python here. Run "python3 gate.py demo" from the repository instead.'));console.error(e)}
+})();
+</script>
+</body>
+</html>

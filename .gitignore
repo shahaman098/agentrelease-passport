@@ -21,3 +21,9 @@ FEEDBACK.md
 # Python caches
 __pycache__/
 *.pyc
+
+# Internal planning notes, not needed to run the project
+reference/
+SPEC.md
+BUILD_NOTES.md
+.repro/

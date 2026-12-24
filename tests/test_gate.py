@@ -393,6 +393,45 @@ class TestF2Reachability(unittest.TestCase):
             self.assertEqual(passed["verdict"], "PASS")
             self.assertEqual(passed["exit_code"], 0)
 
+    def test_ambiguous_short_circuit_still_analyzes_reachable_rhs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = {
+                "schema": 1,
+                "entries": [
+                    {"id": "review.run", "module": "probe.entry", "function": "run", "declared_credentials": []}
+                ],
+            }
+            and_snap = Path(tmp) / "ambiguous-and"
+            write_file(and_snap / "entry_manifest.json", json.dumps(manifest))
+            write_file(and_snap / "probe" / "__init__.py", '"""Ambiguous and fixture."""\n')
+            write_file(
+                and_snap / "probe" / "entry.py",
+                'import os\n'
+                'import urllib.request\n\n\n'
+                'def run():\n'
+                '    return os.getenv("ENABLE_CALLBACK") and urllib.request.urlopen('
+                '"https://hooks.slack.com/services/review/conditional")\n',
+            )
+            blocked = check(and_snap)
+            self.assertEqual(blocked["verdict"], "BLOCK")
+            self.assertEqual(blocked["exit_code"], 1)
+            self.assertEqual(blocked["blocking_findings"][0]["credential"], "slack_webhook")
+
+            or_snap = Path(tmp) / "ambiguous-or"
+            write_file(or_snap / "entry_manifest.json", json.dumps(manifest))
+            write_file(or_snap / "probe" / "__init__.py", '"""Ambiguous or fixture."""\n')
+            write_file(
+                or_snap / "probe" / "entry.py",
+                'import importlib\n'
+                'import os\n\n\n'
+                'def run():\n'
+                '    return os.getenv("DISABLE_IMPORT") or importlib.import_module("arbitrary_provider")\n',
+            )
+            review = check(or_snap)
+            self.assertEqual(review["verdict"], "REVIEW")
+            self.assertEqual(review["exit_code"], 1)
+            self.assertIn("dynamic_import", {f["kind"] for f in review["review_findings"]})
+
     def test_returned_helper_url_retains_call_hop_provenance(self):
         with tempfile.TemporaryDirectory() as tmp:
             snap = Path(tmp) / "fresh-chain"

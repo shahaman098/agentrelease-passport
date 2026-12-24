@@ -1,14 +1,65 @@
 # AgentRelease Passport
 
-**AgentRelease Passport writes a machine-readable release passport and a human diff verdict (PASS or BLOCK with exact new paths), plus a minimal patch suggestion such as adding the missing credential reference or removing the endpoint literal; a reviewer can rerun the bundled unauthenticated smoke test to confirm the gate state.** It is built for a security reviewer on a small team preparing an autonomous agent release, who must evaluate a pull request that adds or changes a tool, plugin or entry point before sign-off.
+**Passport control for AI agent code.** A small pull request can quietly give an AI agent a new place to send your data. This gate traces routes from the agent's entry points to the outside world, stops the ones nobody approved, and checks any fix an AI suggests.
 
-The analyzer is Python standard library only. It reads two snapshot directories (base and PR), an `entry_manifest.json`, and an offline URL credential policy. It builds source-cited reachability paths from each declared entry to external endpoints, compares base versus PR, writes a deterministic per-entry passport, and exits with `PASS` (0), `BLOCK`/`REVIEW` (1), or `ERROR` (2).
+Built for SLAY HACKS 2026.
+
+## Try it
+
+The demo page runs the real gate in your browser. Nothing to install and no key needed:
+
+```bash
+python3 -m http.server 8793 --directory docs
+```
+
+Open http://localhost:8793. The page downloads Python for the browser (Pyodide) from a public CDN, so it needs an internet connection the first time.
+
+1. **Hidden webhook** is stopped. Follow the route: every step links to its line.
+2. Choose **Ask the AI for a fix**. The first two suggestions are rejected and the third is accepted.
+3. Edit any file and choose **Check this code**. The verdict comes from your code.
+
+## How AI is used
+
+The gate finds the problem. A language model proposes a fix. The gate then checks the result from scratch, and sends a rejected fix back to the model with the reason, up to three times.
+
+The model is never trusted. The gate refuses a fix that:
+
+- edits the manifest to approve its own credential
+- leaves the blocked address in the code
+- reaches any new address
+- uses code the gate cannot trace, such as a dynamic import
+- edits a file outside the snapshot, or breaks the Python
+
+It works on a temporary copy, never runs the model's code and never changes your files. A person applies the fix.
+
+The page replays recorded model replies and checks each one live. To call a model yourself, use any OpenAI-compatible API. This sends the snapshot's Python files and manifest to that provider:
+
+```bash
+export AI_API_KEY=... AI_MODEL=gpt-5.4-mini
+# optional: export AI_BASE_URL=https://your-provider/v1
+python3 gate.py repair fixtures/base fixtures/pr
+```
+
+### What we measured
+
+Three models, two broken pull requests, three runs each (18 runs, 24 December 2026). Raw results are in `ai_runs/eval.json`.
+
+| Pull request | Accepted first time | Accepted within three tries |
+|---|---|---|
+| Hidden webhook | 2 of 9 | 8 of 9 |
+| Destination chosen at runtime | 9 of 9 | 9 of 9 |
+
+This is a small test on made-up code. Most first-try rejections were for leaving the blocked address in the source after removing the call. That rule is strict on purpose, and our instructions to the model did not mention it. "Accepted" means the gate passed the fix, not that a person would merge it.
+
+---
+
+# Reference
 
 ## Requirements and install
 
 - Python 3.9 or newer. Tested with Python 3.14.8.
-- No packages to install. No `pip install`, no API keys, no environment variables, no network access.
-- Everything is offline: the analyzer uses `ast` plus a local policy JSON, and the smoke command runs against bundled local fixture files.
+- No packages to install. Every command except `repair` works with no API key and no network.
+- The gate is offline: the analyzer uses `ast` plus a local policy JSON, and the smoke command runs against bundled local fixture files.
 
 Check the runtime:
 
@@ -41,7 +92,7 @@ Exit code is `0` when every expected state is observed.
 python3 -m unittest discover -s tests -v
 ```
 
-This runs the offline test suite (29 tests covering F1 to F5). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
+This runs the offline test suite (40 tests: 30 for the gate and 10 for the AI repair loop). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
 
 Targeted negative suite (F4, all offline):
 
@@ -49,7 +100,7 @@ Targeted negative suite (F4, all offline):
 python3 -m unittest tests.test_gate.TestF4Hardening -v
 ```
 
-It covers parse errors and missing/invalid manifests (exit 2 `ERROR`), an undeclared credential through an alternate nested config path (`BLOCK`), declared credential (`PASS`), endpoint removal (`PASS`), unknown dynamic import/sink (`REVIEW`), ambiguous branch-return values (`REVIEW`, never `PASS`), smoke fixture mutation (nonzero), renamed endpoint/function/plugin and unknown host (`BLOCK`), fixture grounding, and the check that the analyzer/engine contain no hardcoded demo names. Additional regression tests cover positional-method/keyword-URL `requests.request` and `httpx.request` sinks, unreachable short-circuit operands, returned-value helper call hops, and parallel call sites requiring a multi-action cut set. `BUILD_NOTES.md` records what is real, mocked, and unfinished.
+It covers parse errors and missing/invalid manifests (exit 2 `ERROR`), an undeclared credential through an alternate nested config path (`BLOCK`), declared credential (`PASS`), endpoint removal (`PASS`), unknown dynamic import/sink (`REVIEW`), ambiguous branch-return values (`REVIEW`, never `PASS`), smoke fixture mutation (nonzero), renamed endpoint/function/plugin and unknown host (`BLOCK`), fixture grounding, and the check that the analyzer/engine contain no hardcoded demo names. Additional regression tests cover positional-method/keyword-URL `requests.request` and `httpx.request` sinks, statically unreachable short-circuit operands, reachable right-hand operands behind an ambiguous short-circuit condition (`BLOCK`/`REVIEW`, never `PASS`), returned-value helper call hops, and parallel call sites requiring a multi-action cut set.
 
 ## Walk the demo path
 
@@ -175,10 +226,6 @@ Reachability mechanisms fixture (config key, env var default, helper function, p
 python3 gate.py check fixtures/reach
 ```
 
-### 7. Architecture, limitations, and submission status
-
-See [Architecture](#architecture), [Supported Python subset](#supported-python-subset), and [Limitations](#limitations-and-scope-statement) below. `docs/DEMO_SCRIPT.md`, `docs/demo.mp4`, `docs/screenshots/`, `docs/architecture.svg` and `docs/SUBMISSION.md` hold the demo script, recorded offline captioned demo, SVG/PNG screenshots, static diagram, and Devpost description draft. The public repository push, video upload, and Devpost submission are not completed in this offline build; see `BUILD_NOTES.md`.
-
 ## Architecture
 
 ```text
@@ -213,7 +260,10 @@ fixtures/base, fixtures/pr  +  entry_manifest.json  +  policy/credential_policy.
 
 Key files:
 
-- `gate.py`: CLI (`compare`, `check`, `smoke`, `demo`).
+- `gate.py`: CLI (`compare`, `check`, `smoke`, `repair`, `demo`).
+- `passport_gate/repair.py`: the propose, check, retry loop and the rules a fix must meet.
+- `ai_client.py`: the only file that calls a network service.
+- `docs/index.html`: the demo page. `tools/build_site.py` rebuilds its data.
 - `passport_gate/analyzer.py`: AST loader, abstract value/provenance tracking, reachability traversal, sink and UNKNOWN findings.
 - `passport_gate/policy.py`: offline URL regex policy loader and classifier.
 - `passport_gate/engine.py`: passport, delta, cut sets, suggestions, digest, and text rendering.
@@ -231,7 +281,7 @@ The analyzer is intentionally **subset-scoped static analysis** for the demonstr
 - Environment reads via `os.getenv("X", default)`, `os.environ.get("X", default)`, and `from os import getenv`; defaults are resolved with the read's `file:line`. `os.environ["X"]` without a static default becomes an unknown value; passing it to a modeled sink produces `UNKNOWN/REVIEW`.
 - Helper functions returning constants or URLs or performing sink calls; call hops cite the call site and target definition, including returned-value helper hops.
 - Plugin registry dicts (`REGISTRY = {"name": PluginClass}`) resolved through config keys, simple class initialization (`__init__` traversal and simple instance attributes), and instance method calls. Local methods named `fetch`, `send`, `deliver`, `post`, `put`, `request`, `dispatch`, or `upload` are treated as egress boundaries: a URL argument records an endpoint edge.
-- Modeled network sinks: `urllib.request.Request`, `urllib.request.urlopen`, `requests.*`, `httpx.*`, `http.client.HTTPConnection/HTTPSConnection`, `socket.create_connection`, and `urllib.parse.urljoin` for static URL joining. `requests.request` and `httpx.request` resolve the method and URL from positional or keyword arguments, and statically unreachable short-circuit operands are not evaluated.
+- Modeled network sinks: `urllib.request.Request`, `urllib.request.urlopen`, `requests.*`, `httpx.*`, `http.client.HTTPConnection/HTTPSConnection`, `socket.create_connection`, and `urllib.parse.urljoin` for static URL joining. `requests.request` and `httpx.request` resolve the method and URL from positional or keyword arguments. Statically unreachable short-circuit operands are not evaluated; operands to the right of an ambiguous boolean operand are still analyzed for reachable sink and dynamic findings, while the boolean value itself remains unknown (`REVIEW`).
 - Dynamic constructs reachable from an entry: `importlib.import_module`, `__import__`, `eval`, `exec`, `compile`, dynamic `getattr`, `subprocess.*`, `os.system`/`os.popen` produce visible `UNKNOWN/REVIEW` findings and a `REVIEW` verdict (exit 1), never PASS.
 - Unknown URL arguments to modeled sinks or egress methods also produce `UNKNOWN/REVIEW`.
 
@@ -242,7 +292,8 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - Python only. JavaScript/TypeScript/Go analyzers and non-Python config file formats (external JSON/YAML/TOML runtime configs) are out of scope; only Python dict/list config constants and environment defaults are resolved.
 - Dynamic behavior (reflection, `eval`, arbitrary runtime code, dynamic imports, metaprogramming, C extensions, external packages with runtime callbacks) is not resolved. Reachable constructs are reported as `UNKNOWN/REVIEW` instead of safe. Unreachable code is not analyzed for endpoints.
 - URLs are reported when a statically resolved URL value flows to a modeled sink or egress method. A URL literal that never flows to a modeled sink is not reported; scheduler/task queues, message brokers, database drivers, and custom SDKs not in the modeled sink list are not recognized unless their HTTP call lands on a modeled sink.
-- Inheritance and complex descriptors/properties, comprehensions, lambdas, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch conditions are resolved only when statically constant; ambiguous branch values and branch-return values become unknown and are reported as `UNKNOWN/REVIEW`, never `PASS`. Multiple call sites to the same helper are tracked separately, and a minimal cut set that removes call edges must cover every route.
+- Inheritance and complex descriptors/properties, comprehensions, lambdas, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch and boolean conditions are resolved only when statically constant; ambiguous branch values, ambiguous boolean expressions, and branch-return values become unknown and are reported as `UNKNOWN/REVIEW`, never `PASS` (apart from the known gaps listed next). Multiple call sites to the same helper are tracked separately, and a minimal cut set that removes call edges must cover every route.
+- Known gaps found in independent review (not yet fixed): (1) a local function chosen at runtime (e.g. `handler = deliver if os.getenv(...) else stay_local; handler()`) is not followed, so a sink inside the selected function can be missed; (2) an f-string whose first field is unknown stops evaluation, so a later `importlib.import_module(...)` in the same f-string is missed. In these cases the result can be `PASS` rather than `UNKNOWN/REVIEW`; review such dispatch patterns by hand.
 - URL classification is offline and policy-based (`policy/credential_policy.json`). It does not probe the network, validate credentials, or discover paid endpoints at runtime.
 - The smoke runner executes only the command declared in the manifest, with a sanitized environment and local bundled fixtures. It validates exit code and stdout signature; it is a credential-free determinism check, not a dynamic security sandbox.
 - Authoritative semantics come from the source snapshot and policy; the gate never claims completeness beyond these supported patterns.
@@ -263,5 +314,5 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - The base/PR snapshots are hand-authored synthetic fixtures (`.example` domains, local JSON ticket fixture). They are not real production repositories. The analyzer itself is real code that parses and reasons over those files; nothing in the gate output is hardcoded to fixture names.
 - The `DispatchPlugin.fetch` body in the fixture is a minimal local stub; the analyzer treats plugin egress methods as sinks, so the endpoint edge is detected from the call and URL literal. No fixture executes network code during analysis or smoke.
 - The smoke entry really runs (`python3 -B -m agent.smoke`), reads `agent/smoke_fixtures/tickets.json`, computes a hash digest, and fails if the fixture or output signature changes. It is offline by construction.
-- F6 local artifacts are complete: `docs/demo.mp4` is an offline 2:47 1920x1080 captioned demo recorded from real CLI outputs following the README commands, and `docs/screenshots/` holds SVG and PNG captures of the key states. The video is not uploaded.
-- Not finished: F7 public GitHub push, video upload, and Devpost submission. These require entrant account/publishing actions outside the offline build rules; `docs/SUBMISSION.md` contains the Devpost description and artifact checklist with link placeholders. All F1-F6 checks are implemented and tested.
+- The demo page replays recorded model replies. The gate's checks on them are live.
+- `docs/demo.mp4` shows the real page. Its voice is synthetic.
