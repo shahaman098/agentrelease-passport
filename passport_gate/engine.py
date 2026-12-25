@@ -228,6 +228,20 @@ def _entry_has_verdict(entries, verdict):
     return any(e["verdict"] == verdict for e in entries)
 
 
+def _by_route(endpoint_index):
+    """Key each path by what it passes through, not by line numbers, so moved code is not a new route."""
+    routes = {}
+    ordered = sorted(endpoint_index.values(), key=lambda ep: [hop["line"] for hop in ep["path"]])
+    for ep in ordered:
+        hops = " > ".join(f"{hop['target']}@{hop['file']}" for hop in ep["path"])
+        key = f"{ep['entry_id']}|{hops}"
+        count = 1
+        while f"{key}#{count}" in routes:
+            count += 1
+        routes[f"{key}#{count}"] = ep
+    return routes
+
+
 def _compute_delta(base_result, head_result):
     if base_result is None:
         return {
@@ -238,8 +252,8 @@ def _compute_delta(base_result, head_result):
             "head_endpoint_path_count": len(head_result["endpoint_index"]),
             "note": "single-snapshot check; no base comparison",
         }
-    base_map = base_result["endpoint_index"]
-    head_map = head_result["endpoint_index"]
+    base_map = _by_route(base_result["endpoint_index"])
+    head_map = _by_route(head_result["endpoint_index"])
     added_keys = sorted(set(head_map) - set(base_map))
     removed_keys = sorted(set(base_map) - set(head_map))
     unchanged_keys = sorted(set(head_map) & set(base_map))

@@ -16,7 +16,8 @@ Open http://localhost:8793. The page downloads Python for the browser (Pyodide) 
 
 1. **Hidden webhook** is stopped. Follow the route: every step links to its line.
 2. Choose **Ask the AI for a fix**. The first two suggestions are rejected and the third is accepted.
-3. Edit any file and choose **Check this code**. The verdict comes from your code.
+3. **Webhook behind a switch** hides the call behind an environment variable. The gate follows both options and still stops it.
+4. Edit any file and choose **Check this code**. The verdict comes from your code.
 
 ## How AI is used
 
@@ -92,7 +93,7 @@ Exit code is `0` when every expected state is observed.
 python3 -m unittest discover -s tests -v
 ```
 
-This runs the offline test suite (40 tests: 30 for the gate and 10 for the AI repair loop). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
+This runs the offline test suite (51 tests: 41 for the gate and 10 for the AI repair loop). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
 
 Targeted negative suite (F4, all offline):
 
@@ -270,7 +271,7 @@ Key files:
 - `passport_gate/smoke.py`: credential-free smoke runner.
 - `policy/credential_policy.json`: URL rule list and default class. Classes are `local`, `free-public`, `credential-required`, `paid`, `private-account`. Rules map URLs to a credential class name such as `webhook_signing`.
 - `fixtures/`: base, PR, declared/removed/benign variants, reachability fixtures, and negative fixtures.
-- `tests/test_gate.py`: offline acceptance tests.
+- `tests/test_gate.py`: offline acceptance tests. `tests/test_runtime_choice.py`: routes hidden behind a runtime choice.
 
 ## Supported Python subset
 
@@ -292,8 +293,11 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - Python only. JavaScript/TypeScript/Go analyzers and non-Python config file formats (external JSON/YAML/TOML runtime configs) are out of scope; only Python dict/list config constants and environment defaults are resolved.
 - Dynamic behavior (reflection, `eval`, arbitrary runtime code, dynamic imports, metaprogramming, C extensions, external packages with runtime callbacks) is not resolved. Reachable constructs are reported as `UNKNOWN/REVIEW` instead of safe. Unreachable code is not analyzed for endpoints.
 - URLs are reported when a statically resolved URL value flows to a modeled sink or egress method. A URL literal that never flows to a modeled sink is not reported; scheduler/task queues, message brokers, database drivers, and custom SDKs not in the modeled sink list are not recognized unless their HTTP call lands on a modeled sink.
-- Inheritance and complex descriptors/properties, comprehensions, lambdas, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch and boolean conditions are resolved only when statically constant; ambiguous branch values, ambiguous boolean expressions, and branch-return values become unknown and are reported as `UNKNOWN/REVIEW`, never `PASS` (apart from the known gaps listed next). Multiple call sites to the same helper are tracked separately, and a minimal cut set that removes call edges must cover every route.
-- Known gaps found in independent review (not yet fixed): (1) a local function chosen at runtime (e.g. `handler = deliver if os.getenv(...) else stay_local; handler()`) is not followed, so a sink inside the selected function can be missed; (2) an f-string whose first field is unknown stops evaluation, so a later `importlib.import_module(...)` in the same f-string is missed. In these cases the result can be `PASS` rather than `UNKNOWN/REVIEW`; review such dispatch patterns by hand.
+- Complex descriptors/properties, multiple-inheritance order, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch and boolean conditions are resolved only when statically constant; ambiguous branch values, ambiguous boolean expressions, and branch-return values become unknown; an unknown address passed to a sink is reported as `UNKNOWN/REVIEW` (known gaps are listed below). Multiple call sites to the same helper are tracked separately, and a minimal cut set that removes call edges must cover every route.
+- When code picks a function, method or registry entry at runtime, the gate follows every option it can see (conditional expressions, `if`/`else`, `match`, `except`, `and`/`or`, returned functions, runtime keys). It does not check which options can happen together, so it may stop a route that never runs. `tests/test_runtime_choice.py` lists the patterns covered.
+- Functions handed to library code (`map`, `functools.partial`, `threading.Thread`, a thread pool) are assumed to be called. Decorators, generators, properties, `with` and `for` special methods, and code that runs on import are followed too.
+- Clients for other services (such as `boto3`, `smtplib` and the OpenAI and Anthropic SDKs) are sent to a person, because the address is inside the library.
+- Known gaps: a call whose target is entirely unknown and receives no address, other libraries that open connections themselves, and functions stored in ways the gate does not track. These can still give `PASS`, so review them by hand.
 - URL classification is offline and policy-based (`policy/credential_policy.json`). It does not probe the network, validate credentials, or discover paid endpoints at runtime.
 - The smoke runner executes only the command declared in the manifest, with a sanitized environment and local bundled fixtures. It validates exit code and stdout signature; it is a credential-free determinism check, not a dynamic security sandbox.
 - Authoritative semantics come from the source snapshot and policy; the gate never claims completeness beyond these supported patterns.
@@ -302,6 +306,7 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 
 - `fixtures/base`: synthetic Harbor Ops Agent snapshot. `release.notes` reaches only the free-public GitHub API URL `https://api.github.com/repos/harbor-ops/agent/issues`; `smoke.triage` is the credential-free smoke entry. No webhook path exists in base.
 - `fixtures/pr`: adds `release.publish` -> `save` -> `summarize` -> `DispatchPlugin.fetch` -> `https://hooks.summarize.example/v1/dispatch` (literal at `agent/config.py:8`) with `declared_credentials: []`. It deliberately adds a real interprocedural path.
+- `fixtures/pr-switch`: same PR, but the webhook call is chosen at runtime by an environment variable; still BLOCK.
 - `fixtures/pr-declared`: same PR with `webhook_signing` declared for `release.publish`; PASS with its own digest.
 - `fixtures/pr-removed`: same PR with the `summarize` call removed from `save` (the webhook literal remains in unreachable code); PASS with its own digest and empty delta against base.
 - `fixtures/pr-benign`: base plus a benign helper and release-string change; PASS with empty delta.

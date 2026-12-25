@@ -23,7 +23,7 @@ def recorded(case):
 bundle = {
     "gate": tree(ROOT / "passport_gate", "*.py"),
     "policy": (ROOT / "policy/credential_policy.json").read_text(encoding="utf-8"),
-    "snapshots": {n: tree(ROOT / "fixtures" / n) for n in ("base", "pr", "pr-benign", "reach-unknown")},
+    "snapshots": {n: tree(ROOT / "fixtures" / n) for n in ("base", "pr", "pr-switch", "pr-benign", "reach-unknown")},
     "recorded": {"pr": recorded("pr"), "reach-unknown": recorded("reach-unknown")},
 }
 (ROOT / "docs/bundle.json").write_text(json.dumps(bundle, indent=1) + "\n", encoding="utf-8")

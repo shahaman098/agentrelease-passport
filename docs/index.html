@@ -14,6 +14,7 @@ h1{font-size:clamp(28px,4vw,42px);line-height:1.12;letter-spacing:-.02em;margin:
 h2{font-size:18px;margin:0 0 10px}
 p{margin:0 0 12px}
 .lead{max-width:66ch;color:var(--mute);font-size:17px}
+a{color:var(--navy)}
 .name{font-weight:650;color:var(--navy);margin-bottom:14px}
 .cases{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 16px}
 button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 14px}
@@ -53,9 +54,10 @@ summary{cursor:pointer;font-size:14px}
 <main class="wrap">
   <div class="name">AgentRelease Passport</div>
   <h1>Passport control for AI agent code</h1>
-  <p class="lead">A small pull request can quietly give an AI agent a new place to send your data. This gate traces routes from the agent's entry points to the outside world, stops the ones nobody approved, and checks any fix an AI suggests.</p>
+  <p class="lead">A small pull request can quietly give an AI agent a new place to send your data. This gate traces routes from the agent's entry points to the outside world, stops the ones nobody approved, and checks any fix an AI suggests. <a href="https://github.com/shahaman098/agentrelease-passport">Source code</a></p>
   <div class="cases" role="group" aria-label="Example pull requests">
     <button data-case="pr" aria-pressed="true">Hidden webhook</button>
+    <button data-case="pr-switch" aria-pressed="false">Webhook behind a switch</button>
     <button data-case="reach-unknown" aria-pressed="false">Destination chosen at runtime</button>
     <button data-case="pr-benign" aria-pressed="false">Safe change</button>
   </div>

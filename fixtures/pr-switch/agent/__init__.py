@@ -1,0 +1,1 @@
+"""Harbor Ops Agent snapshot."""

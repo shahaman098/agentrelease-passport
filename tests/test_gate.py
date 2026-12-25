@@ -955,7 +955,7 @@ class TestF5QuickstartAndOffline(unittest.TestCase):
         import re as _re
 
         import_pattern = _re.compile(
-            r"^\s*(?:import|from)\s+(?:requests|socket|urllib|httpx|openai|anthropic|aiohttp|http\.client)\b",
+            r"^\s*(?:import|from)\s+(?:requests|socket|urllib(?!\.parse\b)|httpx|openai|anthropic|aiohttp|http\.client)\b",
             _re.MULTILINE,
         )
         for path in list((ROOT / "passport_gate").glob("*.py")) + [GATE_PY]:

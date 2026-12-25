@@ -8,6 +8,7 @@ import ast
 import json
 import re
 from pathlib import Path
+from urllib.parse import urljoin
 
 from .errors import GateError
 
@@ -23,6 +24,12 @@ NETWORK_FUNCS = {
     "requests.patch",
     "requests.delete",
     "requests.request",
+    "requests.head",
+    "requests.options",
+    "urllib.request.urlretrieve",
+    "httpx.head",
+    "httpx.options",
+    "httpx.stream",
     "httpx.get",
     "httpx.post",
     "httpx.put",
@@ -37,6 +44,7 @@ EGRESS_METHODS = {"fetch", "send", "deliver", "post", "put", "request", "dispatc
 SINK_LIKE = EGRESS_METHODS | {"urlopen", "connect", "webhook", "call", "invoke", "get"}
 URLISH_NAMES = {"url", "endpoint", "uri", "hook", "webhook", "endpoint_url", "target"}
 BUILTINS = {
+    "super", "globals", "locals",
     "print", "len", "str", "int", "float", "bool", "list", "dict", "tuple", "set",
     "sorted", "enumerate", "range", "zip", "map", "filter", "min", "max", "sum", "abs",
     "open", "getattr", "setattr", "hasattr", "isinstance", "type", "object",
@@ -59,6 +67,21 @@ class Val:
 
     def __repr__(self):
         return f"Val({self.kind!r}, {self.value!r}, origin={self.origin!r})"
+
+
+# HTTP clients that take the address up front, so later calls show only a path.
+HTTP_CLIENTS = {"httpx.Client", "httpx.AsyncClient", "aiohttp.ClientSession"}
+# Libraries whose only job is to reach another service. The gate cannot see where, so it asks.
+SERVICE_PACKAGES = (
+    "anthropic.", "boto3.", "botocore.", "ftplib.", "google.cloud.", "google.generativeai.", "grpc.", "imaplib.",
+    "kafka.", "openai.", "paramiko.", "pika.", "poplib.", "slack_sdk.", "smtplib.", "socket.socket", "stripe.",
+    "telnetlib.", "twilio.", "urllib3.PoolManager", "urllib3.request", "websocket.", "websockets.",
+)
+# Library calls that forward the arguments after a callback to that callback.
+FORWARDS_ARGS = {"partial", "submit", "to_thread"}
+# Builtins that take a function but never call it.
+INERT_BUILTINS = {"callable", "getattr", "hasattr", "id", "isinstance", "print", "repr", "setattr", "str", "type"}
+CALLABLE_KINDS = ("function", "method", "class", "instance", "builtin", "external", "builtin_method")
 
 
 def is_url_val(val):
@@ -84,6 +107,9 @@ def val_signature(val, depth=0):
     if val.kind in ("class", "function", "method", "module", "external", "builtin", "symbol_ref", "builtin_method"):
         return f"{val.kind}:{val.value!r}"
     if val.kind == "unknown":
+        options = val.extra.get("candidates")
+        if options:
+            return f"unknown:{val.value}<{'|'.join(sorted(val_signature(v, depth + 1) for v in options))}>"
         return f"unknown:{val.value}"
     if val.kind == "request":
         return f"request:{val_signature(val.extra.get('url'), depth + 1) if val.extra.get('url') else '?'}"
@@ -96,6 +122,15 @@ def const(value, origin=None, via=None):
 
 def unknown(reason, origin=None, via=None):
     return Val("unknown", reason, origin, via)
+
+
+def choice(reason, options, origin=None):
+    """An unknown value that remembers what it could be, so no option is lost."""
+    candidates = {}
+    for option in options:
+        for val in option.extra.get("candidates", ()) if option.kind == "unknown" else (option,):
+            candidates.setdefault(val_signature(val), val)
+    return Val("unknown", reason, origin, extra={"candidates": list(candidates.values())} if candidates else None)
 
 
 def truthiness(val):
@@ -112,7 +147,7 @@ def truthiness(val):
 
 
 class FuncInfo:
-    __slots__ = ("qid", "module_name", "name", "node", "file", "class_name", "is_async")
+    __slots__ = ("qid", "module_name", "name", "node", "file", "class_name", "is_async", "closure")
 
     def __init__(self, qid, module_name, name, node, file, class_name=None):
         self.qid = qid
@@ -122,6 +157,7 @@ class FuncInfo:
         self.file = file
         self.class_name = class_name
         self.is_async = isinstance(node, ast.AsyncFunctionDef)
+        self.closure = {}  # names from the enclosing function, for nested functions and lambdas
 
     @property
     def short_name(self):
@@ -243,6 +279,9 @@ class Analyzer:
         self.current_entry_id = None
         self.current_endpoints = {}
         self.current_unknowns = {}
+        self.undecorated = set()  # functions being called without their decorators
+        self.globals_by_function = {}
+        self.modules_run = set()  # modules whose top-level code this entry has already run
 
     # ------------------------------------------------------------------ setup
     def _load_manifest(self):
@@ -344,7 +383,14 @@ class Analyzer:
 
     def _collect_top_names(self, module):
         names = module.top_names
-        for stmt in module.tree.body:
+        queue = list(module.tree.body)
+        while queue:
+            stmt = queue.pop(0)
+            if isinstance(stmt, (ast.If, ast.Try, getattr(ast, "TryStar", ast.Try), ast.With, ast.For, ast.While, ast.Match)):
+                for part in getattr(stmt, "handlers", []) + getattr(stmt, "cases", []) + [stmt]:
+                    for field in ("body", "orelse", "finalbody"):
+                        queue += getattr(part, field, [])
+                continue
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 names.add(stmt.name)
             elif isinstance(stmt, ast.Assign):
@@ -399,6 +445,7 @@ class Analyzer:
             elif isinstance(stmt, ast.ClassDef):
                 qid = f"{module.name}.{stmt.name}"
                 module.env[stmt.name] = Val("class", qid, (module.file, stmt.lineno))
+        module.env.setdefault("__name__", const(module.name))
         ctx = Ctx(module, module.env, module.file, None, None, set())
         for stmt in module.tree.body:
             try:
@@ -413,27 +460,12 @@ class Analyzer:
                         self.assign_targets([stmt.target], val, ctx)
                 elif isinstance(stmt, ast.AugAssign):
                     self._exec_augassign(stmt, ctx)
-                elif isinstance(stmt, ast.If):
-                    test_val = self.eval_expr(stmt.test, ctx)
-                    truth = truthiness(test_val)
-                    if truth is True:
-                        self._exec_module_stmts(stmt.body, ctx, module)
-                    elif truth is False:
-                        self._exec_module_stmts(stmt.orelse, ctx, module)
-                    else:
-                        self._exec_module_stmts(stmt.body, ctx.branch(dict(ctx.env)), module)
-                        self._exec_module_stmts(stmt.orelse, ctx.branch(dict(ctx.env)), module)
+                elif isinstance(stmt, (ast.If, ast.Try, getattr(ast, "TryStar", ast.Try), ast.With, ast.For, ast.While, ast.Match)):
+                    self.exec_stmt(stmt, ctx)
             except (_ReturnSignal, _RaiseSignal, _BreakSignal, _ContinueSignal):
                 pass
         module.env_ready = True
         module.env_loading = False
-
-    def _exec_module_stmts(self, stmts, ctx, module):
-        for stmt in stmts:
-            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
-                self.bind_import(stmt, ctx, module)
-            elif isinstance(stmt, ast.Assign):
-                self.assign_targets(stmt.targets, self.eval_expr(stmt.value, ctx), ctx)
 
     def bind_import(self, node, ctx, module):
         origin = (ctx.file, getattr(node, "lineno", 1))
@@ -535,33 +567,7 @@ class Analyzer:
             if isinstance(node.slice, ast.Slice):
                 return unknown("slice expression not evaluated", origin)
             key = self.eval_expr(node.slice, ctx)
-            base = self.resolve(base)
-            if base.kind == "external" and (base.value == "os.environ" or base.value.endswith(".environ")):
-                if key.kind == "const" and isinstance(key.value, str):
-                    return unknown(
-                        f"environment variable {key.value} has no static default",
-                        origin,
-                        via=f"env:{key.value}",
-                    )
-                return unknown("dynamic environment variable name", origin)
-            if base.kind == "const":
-                container = base.value
-                if isinstance(container, dict):
-                    if key.kind == "const":
-                        if key.value in container:
-                            return container[key.value]
-                        return unknown(f"missing config key '{key.value}'", origin)
-                    return unknown("dynamic config key", origin)
-                if isinstance(container, (list, tuple)):
-                    if key.kind == "const" and isinstance(key.value, int) and -len(container) <= key.value < len(container):
-                        return container[key.value]
-                    return unknown("dynamic or out-of-range list index", origin)
-                if isinstance(container, str) and key.kind == "const" and isinstance(key.value, int):
-                    try:
-                        return const(container[key.value], origin)
-                    except IndexError:
-                        return unknown("string index out of range", origin)
-            return unknown(f"subscript on {base.kind}", origin)
+            return self.subscript(self.resolve(base), key, origin)
         if isinstance(node, ast.Call):
             return self.eval_call(node, ctx)
         if isinstance(node, ast.BinOp):
@@ -612,26 +618,26 @@ class Analyzer:
         if isinstance(node, ast.BoolOp):
             if isinstance(node.op, ast.Or):
                 last = const(None, origin)
-                ambiguous = False
+                options = []
                 for value_node in node.values:
                     last = self.eval_expr(value_node, ctx)
                     truth = truthiness(last)
                     if truth is True:
-                        return unknown("ambiguous 'or' expression", origin) if ambiguous else last
+                        return choice("ambiguous 'or' expression", options + [last], origin) if options else last
                     if truth is None:
-                        ambiguous = True
-                return unknown("ambiguous 'or' expression", origin) if ambiguous else last
+                        options.append(last)
+                return choice("ambiguous 'or' expression", options + [last], origin) if options else last
             if isinstance(node.op, ast.And):
                 last = const(None, origin)
-                ambiguous = False
+                options = []
                 for value_node in node.values:
                     last = self.eval_expr(value_node, ctx)
                     truth = truthiness(last)
                     if truth is False:
-                        return unknown("ambiguous 'and' expression", origin) if ambiguous else last
+                        return choice("ambiguous 'and' expression", options + [last], origin) if options else last
                     if truth is None:
-                        ambiguous = True
-                return unknown("ambiguous 'and' expression", origin) if ambiguous else last
+                        options.append(last)
+                return choice("ambiguous 'and' expression", options + [last], origin) if options else last
             return unknown("unsupported boolean operator", origin)
         if isinstance(node, ast.Compare):
             left = self.eval_expr(node.left, ctx)
@@ -681,20 +687,23 @@ class Analyzer:
             right = self.eval_expr(node.orelse, ctx)
             if val_signature(left) == val_signature(right):
                 return left
-            return unknown("ambiguous conditional value", origin)
+            return choice("ambiguous conditional value", [left, right], origin)
         if isinstance(node, ast.JoinedStr):
             parts = []
+            known = True  # keep going after an unknown field: a later one may still run code
             for value in node.values:
                 if isinstance(value, ast.Constant) and isinstance(value.value, str):
                     parts.append(value.value)
                 elif isinstance(value, ast.FormattedValue):
                     inner = self.eval_expr(value.value, ctx)
+                    if value.format_spec is not None:
+                        self.eval_expr(value.format_spec, ctx)
                     if inner.kind != "const" or not isinstance(inner.value, (str, int, float, bool)):
-                        return unknown("non-constant f-string", origin)
+                        known = False
                     parts.append(str(inner.value))
                 else:
-                    return unknown("non-constant f-string", origin)
-            return const("".join(parts), origin)
+                    known = False
+            return const("".join(parts), origin) if known else unknown("non-constant f-string", origin)
         if isinstance(node, ast.List):
             items = [self.eval_expr(elt, ctx) for elt in node.elts]
             return const(items, origin)
@@ -706,18 +715,30 @@ class Analyzer:
             return const(list(items), origin)
         if isinstance(node, ast.Dict):
             result = {}
+            unpacked = False
             for key_node, value_node in zip(node.keys, node.values):
                 if key_node is None:
-                    return unknown("dict unpacking not evaluated", origin)
+                    more = self.resolve(self.eval_expr(value_node, ctx))
+                    if more.kind == "const" and isinstance(more.value, dict):
+                        result.update(more.value)
+                    else:
+                        unpacked = True
+                    continue
                 key = self.eval_expr(key_node, ctx)
                 value = self.eval_expr(value_node, ctx)
                 if key.kind == "const" and isinstance(key.value, (str, int, bool)):
                     result[key.value] = value
                 else:
                     result[f"<dynamic:{len(result)}>"] = unknown("dynamic dict key", origin)
+            if unpacked:
+                return unknown("dict unpacking not evaluated", origin)
             return const(result, origin)
         if isinstance(node, ast.Await):
             return self.eval_expr(node.value, ctx)
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            if node.value is not None:
+                self.eval_expr(node.value, ctx)
+            return unknown("value sent into a generator", origin)
         if isinstance(node, ast.NamedExpr):
             val = self.eval_expr(node.value, ctx)
             self.assign_targets([node.target], val, ctx)
@@ -725,15 +746,200 @@ class Analyzer:
         if isinstance(node, ast.Starred):
             return self.eval_expr(node.value, ctx)
         if isinstance(node, ast.Lambda):
-            return unknown("lambda value not analyzed", origin)
+            body = ast.copy_location(ast.Return(node.body), node.body)
+            func = ast.copy_location(ast.FunctionDef("<lambda>", node.args, [body], [], None), node)
+            info = self._register_nested(ctx.module, func, ctx.func.qid if ctx.func is not None else ctx.module.name)
+            info.closure = {} if ctx.env is ctx.module.env else ctx.env
+            return Val("function", info.qid, origin)
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-            return unknown("comprehension not statically evaluated", origin)
+            return self.eval_comprehension(node, ctx)
         if isinstance(node, ast.Slice):
             return unknown("slice not evaluated", origin)
         return unknown(f"unsupported expression {type(node).__name__}", origin)
 
+    def resolve_all(self, values):
+        return [self.resolve(v) for v in values]
+
+    def subscript(self, base, key, origin):
+        if base.kind == "unknown" and base.extra.get("candidates"):
+            return choice(base.value, [self.subscript(v, key, origin) for v in base.extra["candidates"]], origin)
+        if base.kind == "external" and (base.value == "os.environ" or base.value.endswith(".environ")):
+            if key.kind == "const" and isinstance(key.value, str):
+                return unknown(
+                    f"environment variable {key.value} has no static default",
+                    origin,
+                    via=f"env:{key.value}",
+                )
+            return unknown("dynamic environment variable name", origin)
+        if base.kind == "const":
+            container = base.value
+            if isinstance(container, dict):
+                if key.kind == "const":
+                    if key.value in container:
+                        return container[key.value]
+                    return unknown(f"missing config key '{key.value}'", origin)
+                return choice("dynamic config key", self.resolve_all(container.values()), origin)
+            if isinstance(container, (list, tuple)):
+                if key.kind == "const" and isinstance(key.value, int) and -len(container) <= key.value < len(container):
+                    return container[key.value]
+                if key.kind == "const":
+                    return unknown("dynamic or out-of-range list index", origin)
+                return choice("dynamic or out-of-range list index", self.resolve_all(container), origin)
+            if isinstance(container, str) and key.kind == "const" and isinstance(key.value, int):
+                try:
+                    return const(container[key.value], origin)
+                except IndexError:
+                    return unknown("string index out of range", origin)
+        return unknown(f"subscript on {base.kind}", origin)
+
+    def eval_comprehension(self, node, ctx):
+        """Walk every expression a comprehension can run, item by item when the items are known."""
+        origin = (ctx.file, getattr(node, "lineno", 1))
+        inner = ctx.branch(dict(ctx.env))
+
+        def walk(index):
+            if index == len(node.generators):
+                for part in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
+                    self.eval_expr(part, inner)
+                return
+            gen = node.generators[index]
+            items = self.resolve(self.eval_expr(gen.iter, inner))
+            if items.kind == "const" and isinstance(items.value, (list, tuple)) and len(items.value) <= 200:
+                values = items.value
+            else:
+                values = [unknown("loop item from unknown iterable", origin)]
+            for value in values:
+                self.assign_target(gen.target, value, inner)
+                if all(truthiness(self.eval_expr(test, inner)) is not False for test in gen.ifs):
+                    walk(index + 1)
+
+        walk(0)
+        return unknown("comprehension not statically evaluated", origin)
+
+    def base_classes(self, cls):
+        module = self.modules[cls.module_name]
+        self.ensure_module_env(module)
+        bctx = Ctx(module, dict(module.env), cls.file, None, None, set())
+        for expr in cls.node.bases:
+            base = self.resolve(self.eval_expr(expr, bctx))
+            info = self.classes.get(base.value) if base.kind == "class" else None
+            if info is not None and info is not cls:
+                yield info
+
+    def find_method(self, cls, name, seen=()):
+        """Look a method up on a class, then on its parents."""
+        if name in cls.methods:
+            return cls.methods[name]
+        for base in self.base_classes(cls) if cls.qid not in seen else ():
+            method = self.find_method(base, name, (*seen, cls.qid))
+            if method is not None:
+                return method
+        return None
+
+    def call_dunder(self, val, names, ctx, node):
+        """Run special methods that Python calls for us, such as __enter__ and __iter__."""
+        result = None
+        for option in val.extra.get("candidates", ()) if val.kind == "unknown" else (val,):
+            cls = self.classes.get(option.value) if option.kind == "instance" else None
+            for name in names if cls is not None else ():
+                method = self.find_method(cls, name)
+                if method is not None:
+                    bound = Val("method", method.qid, option.origin, extra={"bound_self": option})
+                    result = self.call_method(bound, [], {}, ctx, node)
+        return result
+
+    def call_decorated(self, finfo, raw, args, kwargs, ctx, node):
+        """Call what the project's own decorators turned a function into. None means there are none."""
+        if not finfo.node.decorator_list or finfo.qid in self.undecorated:
+            return None
+        module = self.modules[finfo.module_name]
+        self.ensure_module_env(module)
+        dctx = Ctx(module, {**module.env, **finfo.closure}, finfo.file, None, ctx.path, ctx.active)
+        self.undecorated.add(finfo.qid)
+        try:
+            value = raw
+            for expr in reversed(finfo.node.decorator_list):
+                decorator = self.resolve(self.eval_expr(expr, dctx))
+                if decorator.kind in ("function", "method", "instance") or (
+                    decorator.kind == "class" and decorator.value in self.classes
+                ):
+                    value = self.dispatch_call(decorator, [value], {}, ctx, node)
+            if value is raw or (value.kind == "unknown" and not value.extra.get("candidates")):
+                return None
+            return self.dispatch_call(value, args, kwargs, ctx, node)
+        finally:
+            self.undecorated.discard(finfo.qid)
+
+    def global_names(self, finfo):
+        if finfo.qid not in self.globals_by_function:
+            self.globals_by_function[finfo.qid] = {
+                name for stmt in ast.walk(finfo.node) if isinstance(stmt, ast.Global) for name in stmt.names
+            }
+        return self.globals_by_function[finfo.qid]
+
+    def imported_modules(self, module, seen):
+        """The module and every project module its top level imports, since importing runs their code."""
+        if module.name in seen:
+            return
+        seen[module.name] = module
+        self.ensure_module_env(module)
+        for val in list(module.env.values()):
+            name = val.value if val.kind == "module" else val.value[0] if val.kind == "symbol_ref" else None
+            if name in self.modules:
+                self.imported_modules(self.modules[name], seen)
+
+    def run_module_code(self, first, path, active):
+        """Follow what importing a project file does: its top-level code runs."""
+        skip = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+        seen = {}
+        self.imported_modules(first, seen)
+        for module in seen.values():
+            if module.name in self.modules_run:
+                continue
+            self.modules_run.add(module.name)
+            body = [stmt for stmt in module.tree.body if not isinstance(stmt, skip)]
+            env = {**module.env, "__name__": const(module.name)}
+            ctx = Ctx(module, env, module.file, None, path, set(active))
+            try:
+                self.exec_block(body, ctx)
+            except (_ReturnSignal, _RaiseSignal, _BreakSignal, _ContinueSignal):
+                pass
+
+    def run_import(self, stmt, ctx):
+        """An import inside a function runs the imported project file at that point."""
+        names = {alias.name for alias in stmt.names} if isinstance(stmt, ast.Import) else set()
+        for alias in stmt.names:
+            val = ctx.env.get(alias.asname or alias.name.split(".")[0])
+            if val is not None and val.kind == "module":
+                names.add(val.value)
+            elif val is not None and val.kind == "symbol_ref":
+                names.add(val.value[0])
+        for name in sorted(names & set(self.modules)):
+            hop = {
+                "kind": "call", "label": f"import {name}", "target": f"import:{name}", "file": ctx.file, "line": stmt.lineno,
+                "callee_file": self.modules[name].file, "callee_line": 1,
+            }
+            self.run_module_code(self.modules[name], [*ctx.path, hop], ctx.active)
+
+    def run_callbacks(self, name, args, kwargs, ctx, node):
+        """A function handed to code we cannot see may be called there, so follow it."""
+        for position, val in enumerate([*args, *kwargs.values()]):
+            options = val.extra.get("candidates", ()) if val.kind == "unknown" else (val,)
+            passed = args[position + 1:] if name in FORWARDS_ARGS else []
+            if "target" in kwargs and "args" in kwargs and kwargs["args"].kind == "const":
+                passed = list(kwargs["args"].value or ())
+            for option in options:
+                if option.kind in ("function", "method"):
+                    self.dispatch_call(option, passed, {}, ctx, node)
+
     def get_attr(self, base, attr, ctx, origin):
         base = self.resolve(base)
+        if base.kind == "super":
+            for parent in self.base_classes(self.classes[base.value]):
+                method = self.find_method(parent, attr)
+                if method is not None:
+                    return Val("method", method.qid, origin, extra=dict(base.extra))
+            return unknown(f"attribute '{attr}' not found on super()", origin)
         if base.kind == "module":
             module = self.modules.get(base.value)
             if module is not None:
@@ -753,19 +959,29 @@ class Analyzer:
                 return self.resolve(attrs[attr])
             cls = self.classes.get(base.value)
             if cls is not None:
-                if attr in cls.methods:
-                    return Val("method", cls.methods[attr].qid, origin, extra={"bound_self": base})
+                method = self.find_method(cls, attr)
+                if method is not None:
+                    marks = {getattr(d, "id", getattr(d, "attr", "")) for d in method.node.decorator_list}
+                    owner = None if "staticmethod" in marks else base
+                    if "classmethod" in marks:
+                        owner = Val("class", cls.qid, origin)
+                    value = Val("method", method.qid, origin, extra={"bound_self": owner})
+                    if marks & {"property", "cached_property"}:
+                        return self.call_method(value, [], {}, ctx, ast.Pass(lineno=origin[1]))
+                    return value
                 return unknown(f"attribute '{attr}' not found on instance of {cls.name}", origin)
             return unknown(f"class not found for instance {base.value}", origin)
         if base.kind == "class":
             cls = self.classes.get(base.value)
-            if cls is not None and attr in cls.methods:
-                return Val("method", cls.methods[attr].qid, origin, extra={"bound_self": None})
+            method = self.find_method(cls, attr) if cls is not None else None
+            if method is not None:
+                return Val("method", method.qid, origin, extra={"bound_self": None})
             return unknown(f"attribute '{attr}' not found on class {base.value}", origin)
         if base.kind == "const" and isinstance(base.value, (str, dict, list, tuple)):
             return Val("builtin_method", attr, origin, extra={"receiver": base})
         if base.kind == "unknown":
-            return unknown(base.value, origin)
+            options = [self.get_attr(v, attr, ctx, origin) for v in base.extra.get("candidates", ())]
+            return choice(base.value, options, origin)
         return unknown(f"attribute '{attr}' on {base.kind}", origin)
 
     def eval_call(self, node, ctx):
@@ -792,7 +1008,10 @@ class Analyzer:
                     kwargs["<dynamic_kwargs>"] = unknown("dynamic keyword arguments", origin)
             else:
                 kwargs[kw.arg] = self.eval_expr(kw.value, ctx)
+        return self.dispatch_call(func_val, args, kwargs, ctx, node)
 
+    def dispatch_call(self, func_val, args, kwargs, ctx, node):
+        origin = (ctx.file, getattr(node, "lineno", 1))
         if func_val.kind == "function":
             finfo = self.functions.get(func_val.value)
             if finfo is None:
@@ -807,10 +1026,24 @@ class Analyzer:
 
         if func_val.kind == "instance":
             cls = self.classes.get(func_val.value)
-            if cls is not None and "__call__" in cls.methods:
-                method_val = Val("method", cls.methods["__call__"].qid, origin, extra={"bound_self": func_val})
+            method = self.find_method(cls, "__call__") if cls is not None else None
+            if method is not None:
+                method_val = Val("method", method.qid, origin, extra={"bound_self": func_val})
                 return self.call_method(method_val, args, kwargs, ctx, node)
             return unknown("instance is not callable", origin)
+
+        if func_val.kind == "builtin" and func_val.value == "super" and ctx.func is not None:
+            owner = ctx.func.qid.rsplit(".", 1)[0]
+            if owner in self.classes:
+                params = ctx.func.node.args.posonlyargs + ctx.func.node.args.args
+                return Val("super", owner, origin, extra={"bound_self": ctx.env.get(params[0].arg) if params else None})
+
+        if func_val.kind in ("external", "builtin_method", "unknown") or (
+            func_val.kind == "builtin" and func_val.value not in INERT_BUILTINS
+        ):
+            if not func_val.extra.get("candidates"):
+                name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                self.run_callbacks(name, args, kwargs, ctx, node)
 
         if func_val.kind == "builtin":
             return self.eval_builtin_call(func_val.value, args, kwargs, ctx, node)
@@ -822,6 +1055,11 @@ class Analyzer:
             return self.eval_builtin_method_call(func_val, args, kwargs, ctx, node)
 
         if func_val.kind == "unknown":
+            # The code picks what to call while running, so follow every option.
+            options = [v for v in func_val.extra.get("candidates", ()) if v.kind in CALLABLE_KINDS]
+            if options:
+                results = [self.dispatch_call(v, args, kwargs, ctx, node) for v in options]
+                return choice("result of a function chosen at runtime", results, origin)
             call_name = ""
             if isinstance(node.func, ast.Attribute):
                 call_name = node.func.attr
@@ -871,6 +1109,9 @@ class Analyzer:
         origin = (ctx.file, getattr(node, "lineno", 1))
         if name in ("eval", "exec", "compile"):
             self.record_unknown(ctx, node, "dynamic_construct", f"reachable {name}() call")
+            return unknown(f"{name}() result", origin)
+        if name in ("globals", "locals"):
+            self.record_unknown(ctx, node, "dynamic_construct", f"{name}() hides which name is used")
             return unknown(f"{name}() result", origin)
         if name == "__import__":
             self.record_unknown(ctx, node, "dynamic_import", "reachable __import__() call")
@@ -969,13 +1210,17 @@ class Analyzer:
             return unknown("dynamic environment variable name", origin)
         if dotted in ("urllib.parse.urljoin", "urljoin") and len(args) >= 2:
             if args[0].kind == "const" and args[1].kind == "const" and isinstance(args[0].value, str) and isinstance(args[1].value, str):
-                base_url, rel = args[0].value, args[1].value
-                if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", rel):
-                    return const(rel, origin)
-                if rel.startswith("/"):
-                    scheme_match = re.match(r"^(https?://[^/]+)", base_url)
-                    return const((scheme_match.group(1) if scheme_match else base_url.rstrip("/")) + rel, origin)
-                return const(base_url.rstrip("/") + "/" + rel.lstrip("/"), origin)
+                return const(urljoin(args[0].value, args[1].value), origin)
+        if dotted in HTTP_CLIENTS:
+            base = kwargs.get("base_url") or (args[0] if args and dotted.startswith("aiohttp") else None)
+            if base is not None and is_url_val(base):
+                self.record_endpoint(ctx, node, base)
+            elif base is not None and base.kind == "unknown":
+                self.record_unknown(ctx, node, "unknown_sink", f"unresolved address passed to {dotted}: {base.value}")
+            return unknown(f"{dotted} client", origin)
+        if dotted.startswith(SERVICE_PACKAGES):
+            self.record_unknown(ctx, node, "unknown_sink", f"{dotted}() reaches a service the gate cannot see")
+            return unknown(f"{dotted} client", origin)
         if dotted in NETWORK_FUNCS:
             return self.eval_network_call(dotted, args, kwargs, ctx, node)
         last = dotted.rsplit(".", 1)[-1]
@@ -1003,20 +1248,17 @@ class Analyzer:
             return ctx.path + [hop] if ctx.path is not None else None
 
         def get_url_arg():
-            if dotted.endswith(".request"):
+            if dotted.endswith((".request", ".stream")):
                 # requests.request(method, url, ...) / httpx.request(method, url, ...)
                 if len(args) >= 2:
                     return args[1]
-                for key in ("url", "endpoint", "uri"):
-                    if key in kwargs:
-                        return kwargs[key]
-                return None
+                return kwargs.get("url", unknown("the address is not visible in this call", origin))
             if args:
                 return args[0]
-            for key in ("url", "endpoint", "uri"):
+            for key in ("url", "fullurl", "host"):
                 if key in kwargs:
                     return kwargs[key]
-            return None
+            return unknown("the address is not visible in this call", origin)
 
         if dotted == "urllib.request.Request":
             url_val = get_url_arg()
@@ -1066,8 +1308,9 @@ class Analyzer:
                     url_val = const(host, origin)
                 else:
                     port = ""
-                    if len(args) > 1 and args[1].kind == "const" and isinstance(args[1].value, int):
-                        port = f":{args[1].value}"
+                    port_val = args[1] if len(args) > 1 else kwargs.get("port")
+                    if port_val is not None and port_val.kind == "const" and isinstance(port_val.value, int):
+                        port = f":{port_val.value}"
                     url_val = const(f"{scheme}://{host}{port}", origin)
                 self.record_endpoint(ctx, node, url_val, path_override=sink_hop())
                 return unknown("http connection", origin)
@@ -1122,7 +1365,8 @@ class Analyzer:
                     return value[key.value]
                 if key is not None and key.kind == "const":
                     return default if default is not None else const(None, origin)
-                return unknown("dynamic dict lookup key", origin)
+                options = self.resolve_all(value.values()) + ([default] if default is not None else [])
+                return choice("dynamic dict lookup key", options, origin)
             if name in ("items", "keys", "values") and isinstance(value, dict):
                 if name == "items":
                     items = [const((const(k, origin), v), origin) for k, v in sorted(value.items(), key=lambda kv: repr(kv[0]))]
@@ -1193,7 +1437,7 @@ class Analyzer:
     def bind_params(self, finfo, args, kwargs, bound_self):
         module = self.modules[finfo.module_name]
         self.ensure_module_env(module)
-        env = {}
+        env = dict(finfo.closure)
         params = [a.arg for a in list(finfo.node.args.posonlyargs) + list(finfo.node.args.args)]
         defaults = list(finfo.node.args.defaults)
         start = 0
@@ -1242,20 +1486,19 @@ class Analyzer:
         sigs = {val_signature(v) for v in returns}
         if len(sigs) == 1:
             return returns[0]
-        # Prefer concrete constant returns when a return branch is unreachable-ish.
-        for v in returns:
-            if v.kind == "const" and v.value is not None:
-                pass
-        return unknown("ambiguous return value", origin)
+        return choice("ambiguous return value", self.resolve_all(returns), origin)
 
     def call_user_function(self, finfo, args, kwargs, ctx, node):
         origin = (ctx.file, getattr(node, "lineno", 1))
         if finfo.qid in ctx.active:
             return unknown(f"recursive call to {finfo.qid} skipped", origin)
+        decorated = self.call_decorated(finfo, Val("function", finfo.qid, origin), args, kwargs, ctx, node)
+        if decorated is not None:
+            return decorated
         hop = {
             "kind": "call",
             "label": finfo.short_name,
-            "target": finfo.qid,
+            "target": finfo.qid.split("#")[0],
             "file": ctx.file,
             "line": node.lineno,
             "callee_file": finfo.file,
@@ -1276,7 +1519,7 @@ class Analyzer:
         if cls is None:
             return unknown(f"unknown class {class_val.value}", origin)
         instance = Val("instance", cls.qid, origin, extra={"attrs": {}})
-        init = cls.methods.get("__init__")
+        init = self.find_method(cls, "__init__")
         if init is not None and init.qid not in ctx.active:
             hop = {
                 "kind": "call",
@@ -1300,10 +1543,16 @@ class Analyzer:
             return unknown(f"unknown method {func_val.value}", origin)
         if finfo.qid in ctx.active:
             return unknown(f"recursive call to {finfo.qid} skipped", origin)
+        owner = func_val.extra.get("bound_self")
+        full_args = [owner, *args] if owner is not None else args
+        raw = Val("method", finfo.qid, origin, extra={"bound_self": None})
+        decorated = self.call_decorated(finfo, raw, full_args, kwargs, ctx, node)
+        if decorated is not None:
+            return decorated
         hop = {
             "kind": "call",
             "label": finfo.short_name,
-            "target": finfo.qid,
+            "target": finfo.qid.split("#")[0],
             "file": ctx.file,
             "line": node.lineno,
             "callee_file": finfo.file,
@@ -1412,6 +1661,13 @@ class Analyzer:
     def assign_target(self, target, val, ctx):
         if isinstance(target, ast.Name):
             ctx.env[target.id] = val
+            if ctx.func is not None and target.id in self.global_names(ctx.func):
+                old = ctx.module.env.get(target.id)
+                options = self.resolve_all([old, val] if old is not None else [val])
+                merged = choice(f"global '{target.id}' is set while running", options, val.origin)
+                if old is None or val_signature(old) != val_signature(merged):
+                    self.globals_changed = True
+                ctx.module.env[target.id] = merged
             return
         if isinstance(target, (ast.Tuple, ast.List)):
             if val.kind == "const" and isinstance(val.value, (list, tuple)) and len(val.value) == len(target.elts):
@@ -1529,6 +1785,7 @@ class Analyzer:
         if isinstance(stmt, (ast.For, ast.AsyncFor)):
             iterable = self.eval_expr(stmt.iter, ctx)
             iterable = self.resolve(iterable)
+            self.call_dunder(iterable, ("__iter__", "__aiter__", "__next__", "__anext__"), ctx, stmt)
             if iterable.kind == "const" and isinstance(iterable.value, (list, tuple)) and len(iterable.value) <= 200:
                 items = iterable.value
                 for item in items:
@@ -1569,14 +1826,18 @@ class Analyzer:
                 self.exec_block(stmt.orelse, ctx)
             return
         if isinstance(stmt, (ast.With, ast.AsyncWith)):
+            managers = []
             for item in stmt.items:
-                value = self.eval_expr(item.context_expr, ctx)
+                value = self.resolve(self.eval_expr(item.context_expr, ctx))
+                managers.append(value)
+                entered = self.call_dunder(value, ("__enter__", "__aenter__"), ctx, stmt)
                 if item.optional_vars is not None:
-                    if isinstance(item.optional_vars, ast.Name) and value.kind == "const":
-                        self.assign_target(item.optional_vars, unknown("context manager value", origin), ctx)
-                    else:
-                        self.assign_target(item.optional_vars, unknown("context manager value", origin), ctx)
-            self.exec_block(stmt.body, ctx)
+                    self.assign_target(item.optional_vars, entered or unknown("context manager value", origin), ctx)
+            try:
+                self.exec_block(stmt.body, ctx)
+            finally:
+                for value in managers:
+                    self.call_dunder(value, ("__exit__", "__aexit__"), ctx, stmt)
             return
         if isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
             env_before = dict(ctx.env)
@@ -1603,7 +1864,8 @@ class Analyzer:
                 try:
                     self.exec_block(handler.body, h_ctx)
                 except (_ReturnSignal, _RaiseSignal):
-                    pass
+                    continue
+                self._add_branch_options(ctx, h_env)
             if stmt.finalbody:
                 try:
                     self.exec_block(stmt.finalbody, ctx)
@@ -1615,6 +1877,7 @@ class Analyzer:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             parent_qid = ctx.func.qid if ctx.func is not None else ctx.module.name
             info = self._register_nested(ctx.module, stmt, parent_qid)
+            info.closure = ctx.env if ctx.func is not None else {}
             ctx.env[stmt.name] = Val("function", info.qid, origin)
             # Evaluate default expressions for nested functions (no tracing).
             for default in list(stmt.args.defaults) + [d for d in stmt.args.kw_defaults if d is not None]:
@@ -1630,6 +1893,8 @@ class Analyzer:
             return
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             self.bind_import(stmt, ctx, ctx.module)
+            if ctx.path is not None:
+                self.run_import(stmt, ctx)
             return
         if isinstance(stmt, ast.Delete):
             for target in stmt.targets:
@@ -1639,7 +1904,8 @@ class Analyzer:
         if isinstance(stmt, (ast.Pass, ast.Global, ast.Nonlocal)):
             return
         if isinstance(stmt, ast.Match):
-            subject = self.eval_expr(stmt.subject, ctx)
+            self.eval_expr(stmt.subject, ctx)
+            case_envs = []
             for case in stmt.cases:
                 case_env = dict(ctx.env)
                 case_ctx = ctx.branch(case_env)
@@ -1648,12 +1914,25 @@ class Analyzer:
                 try:
                     self.exec_block(case.body, case_ctx)
                 except (_ReturnSignal, _RaiseSignal, _BreakSignal, _ContinueSignal):
-                    pass
+                    continue
+                case_envs.append(case_env)
+            for case_env in case_envs:
+                self._add_branch_options(ctx, case_env)
             return
         # Unknown statement types: evaluate any child expressions conservatively.
         for child in ast.iter_child_nodes(stmt):
             if isinstance(child, ast.expr):
                 self.eval_expr(child, ctx)
+
+    def _add_branch_options(self, ctx, env):
+        """Remember a callable that an except or case branch may have put in a name."""
+        for name, value in env.items():
+            value = self.resolve(value)
+            if value.kind not in CALLABLE_KINDS and not value.extra.get("candidates"):
+                continue
+            current = self.resolve(ctx.env[name]) if name in ctx.env else unknown("variable defined in one branch")
+            if val_signature(current) != val_signature(value):
+                ctx.env[name] = choice("value differs across branches", [current, value], (ctx.file, 1))
 
     def _merge_branch_envs(self, ctx, env_a, env_b):
         merged = {}
@@ -1662,17 +1941,28 @@ class Analyzer:
                 if val_signature(env_a[name]) == val_signature(env_b[name]):
                     merged[name] = env_a[name]
                 else:
-                    merged[name] = unknown("value differs across branches", (ctx.file, 1))
+                    options = self.resolve_all([env_a[name], env_b[name]])
+                    merged[name] = choice("value differs across branches", options, (ctx.file, 1))
             elif name in ctx.env:
                 # Variable existed before the branch but was overwritten in only one branch.
                 merged[name] = unknown("value assigned in one branch", (ctx.file, 1))
             else:
-                merged[name] = unknown("variable defined in one branch", (ctx.file, 1))
+                options = self.resolve_all([env_a[name] if name in env_a else env_b[name]])
+                merged[name] = choice("variable defined in one branch", options, (ctx.file, 1))
         ctx.env.clear()
         ctx.env.update(merged)
 
     # ------------------------------------------------------------------ entry
     def analyze(self):
+        """One entry can set a global that another one uses, so repeat until the globals settle."""
+        for _ in range(4):
+            self.globals_changed = False
+            results = self._analyze_entries()
+            if not self.globals_changed:
+                break
+        return results
+
+    def _analyze_entries(self):
         results = []
         for entry in self.manifest["entries"]:
             module = self.modules.get(entry["module"])
@@ -1702,7 +1992,11 @@ class Analyzer:
             }
             env = self.bind_params(finfo, [], {}, None)
             active = {finfo.qid}
+            self.modules_run = set()
+            self.run_module_code(module, [entry_hop], active)
             self.execute_function(finfo, env, [entry_hop], active)
+            stub = ast.Pass(lineno=finfo.node.lineno)
+            self.call_decorated(finfo, Val("function", finfo.qid), [], {}, Ctx(module, dict(module.env), finfo.file, None, [entry_hop]), stub)
             endpoints = sorted(
                 self.current_endpoints.values(),
                 key=lambda f: (f["url"], f["path_key"], f["path_str"]),
