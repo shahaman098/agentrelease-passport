@@ -4,7 +4,7 @@
 - **Tagline:** Passport control for AI agent code: see where a pull request can send your data before you ship it.
 - **Repository:** https://github.com/shahaman098/agentrelease-passport
 - **Live demo:** https://shahaman098.github.io/agentrelease-passport/
-- **Video:** https://shahaman098.github.io/agentrelease-passport/demo.mp4
+- **Video:** https://youtu.be/syiTUYsMKCg
 - **Built with:** Python, Pyodide, JavaScript, HTML, CSS, GPT-5.4 mini, Claude Sonnet 5.6, Gemini 3 Flash
 
 ## Inspiration
@@ -62,4 +62,4 @@ Support for TypeScript, and a test with teams outside our own.
 It covers a subset of Python and is not a security guarantee. The `postmark-mcp` line was JavaScript and a hidden copy on an email, so this gate would not have caught it. It can still miss a route when it has no way to know what is being called. The README lists the known gaps. Apart from the real commit, the example agents are made up, and the demo page replays recorded model replies while checking them live.
 
 ## Built with AI help
-AI coding tools helped write the code, tests and text. The video uses a synthetic voice.
+AI coding tools helped write the code, tests and text. They also helped script and edit the video. The voice and face in it are mine.

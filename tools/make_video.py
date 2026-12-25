@@ -1,6 +1,6 @@
 """Record docs/demo.mp4 from the real page. Needs Playwright, Chrome, ffmpeg, docs/ on port 8793.
 
-Usage: make_video.py WORK_DIR [--dry]. Reuses WORK_DIR/<scene>.wav if present, else calls `narrate`.
+Usage: make_video.py WORK_DIR [--dry]. WORK_DIR holds one <scene>.wav per scene, and headshot.png if wanted.
 """
 import html
 import json
@@ -18,47 +18,40 @@ WORK = Path(sys.argv[1])
 URL = "http://localhost:8793/"
 SLIDE = """<body style="margin:0;background:#f3f5ef;color:#17263a;font:34px/1.5 system-ui;height:100vh;display:grid;align-content:center;padding:0 160px;box-sizing:border-box"><div style="font-size:60px;font-weight:700;line-height:1.15;margin-bottom:36px">%s</div>%s</body>"""
 
+STEPS = ("The pull request|Python code and config", "Read, never run|calls, imports, settings", "Map the routes|entry point to web address", "Compare|with the last release", "Verdict|clear, stop or ask a person")
+HOW = """<body style="margin:0;background:#f3f5ef;color:#17263a;height:100vh;box-sizing:border-box;padding:0 90px;font:26px/1.4 system-ui;display:grid;align-content:center">
+<div style="font-size:60px;font-weight:700;margin-bottom:60px">Fixed rules decide, not the AI</div>
+<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:50px">%s</div>
+<div style="margin:0 0 0 512px;width:1074px;border:4px solid #b3261e;border-top:0;height:80px;border-radius:0 0 18px 18px;box-sizing:border-box;position:relative"><span style="position:absolute;left:-15px;top:-4px;border:13px solid transparent;border-top:0;border-bottom:20px solid #b3261e"></span></div>
+<div style="margin:26px 0 0 512px;width:1074px;text-align:center"><b>Stopped?</b> An AI suggests a fix, and it goes through the same check.<br><span style="color:#5b6878">Rejected fixes go back with the reason. A person applies the one that passes.</span></div></body>"""
+
 REPORT = """<body style="margin:0;background:#f3f5ef;color:#17263a;height:100vh;box-sizing:border-box;padding:70px 120px;font:30px/1.5 system-ui"><div style="font-size:50px;font-weight:700;margin-bottom:30px">%s</div><pre style="background:#fff;border:1px solid #d5dbd3;border-radius:14px;padding:34px;font:25px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap">%s</pre></body>"""
 
 SCENES = [
-    ("intro", "An AI agent can read your tickets, your files and your messages. So one small pull request that adds one web address can send all of that somewhere new. And it's easy to miss in review."),
-    ("page", "AgentRelease Passport is passport control for agent code. Here's a pull request for a made-up operations agent. It adds a weekly digest, and it looks harmless."),
-    ("verdict", "The gate stops it. The new publish step can now reach an outside webhook, and nobody approved the credential that needs. It shows the whole route: five steps, across four files."),
-    ("jump", "Every step links to the exact line. Here's the call. And here's the address, sitting in a config file a reviewer might skim past."),
-    ("ask", "Now the AI part. A language model gets the findings and suggests a fix. But we don't trust it. These are recorded replies from a real run, and the gate is checking each one live on this page."),
-    ("reject", "The first fix sounds convincing. The gate rejects it, because the address is still in the code. The second refers to text that isn't there. Each rejection goes back to the model with the reason."),
-    ("accept", "The third fix passes. The A.I. can't approve its own credential, edit the rules, or open a different way out. A person still decides whether to use it."),
-    ("clear", "Apply it, check again, and the code is cleared."),
-    ("switch", None),
-    ("own", None),
-    ("runtime", "Some code picks its destination while it's running. The gate can't trace that, so it doesn't guess. It asks for a person."),
-    ("real", None),
-    ("github", None),
-    ("results", "We ran three models on two broken pull requests, three times each. On the webhook, only two of nine first fixes were accepted. Within three tries, eight of nine were. It's a small test, but it's why the checker matters."),
-    ("branches", None),
-    ("end", "It covers part of Python, and it isn't a security guarantee. But it makes a hidden route visible before you ship it."),
+    ("intro", "A fake email tool for AI agents added one line of code. That line copied every email to a stranger. This is AgentRelease Passport."),
+    ("page", "It's passport control for AI agent code. Here's a pull request for a made-up agent. It looks harmless."),
+    ("verdict", "But the gate stops it, and the map shows why. The agent can now send data to an outside address, and nobody approved that."),
+    ("jump", "Every step links to the exact line. Here's the call. And here's the address, sitting in a configuration file."),
+    ("ask", "So I asked an AI for a fix, but I don't trust it. These are recorded replies, and the gate checks each one live."),
+    ("reject", "The first fix sounds good, but the address is still in the code. Rejected. The second tries to change text that isn't there. Rejected."),
+    ("accept", "The third one passes. The AI can't approve itself or change the rules, and a person still decides."),
+    ("clear", "I applied it, checked again, and the code is cleared."),
+    ("own", "You can paste in your own agent too. This one picks a tool while it runs, and the gate still finds the route to Slack."),
+    ("runtime", "If the gate can't tell where the data goes, it doesn't guess. It asks a person."),
+    ("real", "This is a real commit from one of my own projects. The change never mentions this address, but its new upload page leads to it."),
+    ("github", "It also runs as a GitHub Action, so every pull request gets this check."),
+    ("how", "Here's how it works. The gate reads the code without running it. It follows calls and settings to a web address, then compares that with the last release. Fixed rules decide, not the AI."),
+    ("branches", "And when AI agents work in parallel, two safe branches can open a route together. It catches that too."),
+    ("results", "I tested three AI models, three times each. On this leak, only two of nine first fixes passed. Within three tries, eight of nine did."),
+    ("commits", "I also ran it on 211 real commits from my own projects. 142 added nothing new. 18 opened a route that needs approval, and 41 needed a person."),
+    ("end", "It covers part of Python, and it isn't a guarantee. But it shows you the hidden route before you ship it. Try it yourself. Thank you."),
 ]
 
 
-# Scenes without a voice: seconds on screen, and the caption.
-CAPTIONS = {
-    "switch": (7, "Now the webhook hides behind an environment variable. The gate follows both options, and still stops it."),
-    "own": (8, "Or paste your own agent. This one picks a tool while it runs, and one tool posts to Slack. The gate finds it."),
-    "real": (9, "A real commit: the change never mentions this address, but its new upload page leads to it."),
-    "branches": (8, "Agents working in parallel? Each branch is safe alone, but together they open a route."),
-    "github": (6, "It also runs as a GitHub Action, so every pull request gets this report."),
-}
-
-
 def narration():
-    for name, text in SCENES:
-        if name in CAPTIONS:
-            continue
-        out = WORK / f"{name}.wav"
-        if not out.exists():
-            subprocess.run(["narrate", text, "-o", str(out)], check=True, capture_output=True)
-    return {n: float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                                     str(WORK / f"{n}.wav")], check=True, capture_output=True, text=True).stdout) if n not in CAPTIONS else CAPTIONS[n][0] for n, _ in SCENES}
+    """WORK_DIR/<scene>.wav for every scene, recorded by a person."""
+    return {name: float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(WORK / f"{name}.wav")],
+                                       check=True, capture_output=True, text=True).stdout) for name, _ in SCENES}
 
 
 def two_branches():
@@ -95,7 +88,7 @@ def write_subtitles(starts, lengths):
 
     rows = []
     for name, text in SCENES:
-        parts = re.split(r"(?<=[.?!])\s+(?=[A-Z])", (text or CAPTIONS[name][1]).replace("A.I.", "AI"))
+        parts = re.split(r"(?<=[.?!])\s+(?=[A-Z])", text)
         at, total = starts[name] + 0.2, sum(map(len, parts))
         for part in parts:
             end = at + lengths[name] * len(part) / total
@@ -121,13 +114,8 @@ def main():
         def show(selector, block="center"):
             page.locator(selector).first.evaluate("(n,b)=>n.scrollIntoView({behavior:'smooth',block:b})", block)
 
-        def caption(text):
-            page.evaluate("""t=>{const d=document.createElement('div');d.id='cap';d.textContent=t;d.style.cssText=
-                'position:fixed;left:0;right:0;bottom:0;background:#1d3b63;color:#fff;font:600 '+(document.querySelector('#code')?24:34)+'px/1.4 system-ui;padding:18px 40px;text-align:center;z-index:9';
-                document.querySelector('#cap')?.remove();document.body.append(d)}""", text)
-
         def act(name):
-            if name in CAPTIONS:
+            if name in ("github", "branches", "switch", "own", "real"):
                 if name == "github":
                     report = subprocess.run([sys.executable, "-B", str(ROOT / "gate.py"), "compare", "fixtures/base", "fixtures/pr",
                                              "--no-smoke", "--format", "markdown"], cwd=ROOT, capture_output=True, text=True).stdout
@@ -140,10 +128,7 @@ def main():
                     word = {"switch": "DIGEST_LIVE", "own": "TOOLS[tool]", "real": "_client = VultrClient()"}[name]
                     page.evaluate("""w=>{const t=document.querySelector('#code'),i=t.value.indexOf(w),a=t.value.lastIndexOf('\\n',i)+1,b=t.value.indexOf('\\n',i);
                         t.focus({preventScroll:true});t.setSelectionRange(a,b);t.scrollTop=w[0]==='_'?(t.value.slice(0,i).split('\\n').length-6)*21:t.scrollHeight}""", word)
-                caption(CAPTIONS[name][1])
                 return
-            if page.locator("#cap").count():
-                page.locator("#cap").evaluate("n=>n.remove()")
             if name == "intro":
                 page.set_content(SLIDE % ("One added line is all it takes.", "<div>In 2025, a fake email tool for AI agents copied every message to an outsider.</div><p style='font-size:25px;color:#5b6878'>postmark-mcp 1.0.16. The Register, 29 September 2025.</p>"))
                 page.screenshot(path=str(WORK / "title.png"))
@@ -153,11 +138,11 @@ def main():
                 page.locator(".stamp").wait_for(timeout=60000)
             elif name == "verdict":
                 show("#map", "start")
-                page.wait_for_timeout(6500)
+                page.wait_for_timeout(lengths[name] * 600)
                 show(".stamp", "start")
             elif name == "jump":
                 page.locator(".route button").nth(3).click()
-                page.wait_for_timeout(4200)
+                page.wait_for_timeout(lengths[name] * 550)
                 page.locator(".route button").nth(4).click()
                 page.wait_for_timeout(600)
                 page.screenshot(path=str(WORK / "hook.png"))
@@ -167,7 +152,7 @@ def main():
                 page.locator("#ai").click()
                 page.wait_for_timeout(500)
                 show(".try", "start")
-                page.wait_for_timeout(7000)
+                page.wait_for_timeout(lengths[name] * 480)
                 show(".try:nth-of-type(2)", "center")
             elif name == "accept":
                 show(".try.yes", "center")
@@ -178,10 +163,14 @@ def main():
             elif name == "runtime":
                 page.locator("[data-case=reach-unknown]").click()
                 show(".cases", "start")
+            elif name == "how":
+                page.set_content(HOW % "".join("<div style='background:#fff;border:2px solid #17263a;border-radius:14px;padding:30px 22px;min-height:120px'><b style='font-size:31px'>%s</b><br><span style='color:#5b6878'>%s</span></div>" % tuple(s.split("|")) for s in STEPS))
+            elif name == "commits":
+                page.set_content(SLIDE % ("211 real commits, 35 public projects", "<div><b>142</b> added nothing new</div><div><b>41</b> needed a person</div><div><b>18</b> opened a route that needs approval</div><p style='font-size:25px;color:#5b6878'>All my own repositories, commits that changed Python. The other 10: 7 had no entry point, and 3 added a route to a public or local address.</p>"))
             elif name == "results":
                 page.set_content(SLIDE % ("Webhook fixes the gate accepted", "<div>First try: <b>2 of 9</b></div><div>Within three tries: <b>8 of 9</b></div><p style='font-size:25px;color:#5b6878'>GPT-5.4 mini, Claude Sonnet 5.6 and Gemini 3 Flash, 3 runs each. On the easier runtime case, all 9 first fixes were accepted.</p>"))
             elif name == "end":
-                page.set_content(SLIDE % ("AgentRelease Passport", "<div>See every route the gate finds. Approve it, or stop it.</div><p style='font-size:25px;color:#5b6878'>Synthetic voice. Apart from the real commit, the examples are made up.</p>"))
+                page.set_content(SLIDE % ("AgentRelease Passport", "<div>See every route the gate finds. Approve it, or stop it.</div><div style='margin-top:30px'><b>shahaman098.github.io/agentrelease-passport</b></div><p style='font-size:25px;color:#5b6878'>Apart from the real commit, the examples are made up.</p>"))
 
         for name, _ in SCENES:
             if name == "page":  # load before the narration starts
@@ -211,14 +200,22 @@ def main():
                f"[cut][1:v]overlay=enable='lt(t,{keep:.2f})'[title]",
                "[2:v]scale=3840:-1,zoompan=z='min(1+0.0035*on,1.7)':x='(iw-iw/zoom)*0.12':y='(ih-ih/zoom)*0.42'"
                f":d={int((keep - 5.4) * 25)}:s=1920x1080:fps=25,setpts=PTS+5.4/TB[hook]",
-               f"[title][hook]overlay=enable='between(t,5.4,{keep:.2f})':eof_action=pass[v]"]
-    spoken = [name for name, _ in SCENES if name not in CAPTIONS]
+               f"[title][hook]overlay=enable='between(t,5.4,{keep:.2f})':eof_action=pass[plain]"]
+    spoken = [name for name, _ in SCENES]
     for i, name in enumerate(spoken, 3):
         inputs += ["-i", str(WORK / f"{name}.wav")]
         ms = int(starts[name] * 1000) + 200
         filters.append(f"[{i}:a]aresample=48000,adelay={ms}:all=1[a{i}]")
     mix = "".join(f"[a{i}]" for i in range(3, len(spoken) + 3))
     filters.append(f"{mix}amix=inputs={len(spoken)}:normalize=0,loudnorm=I=-16:TP=-1.5[a]")
+    face = WORK / "headshot.png"
+    if face.exists():  # a round picture of the speaker in the corner
+        inputs += ["-i", str(face)]
+        filters += [f"[{len(spoken) + 3}:v]crop='min(iw,ih)':'min(iw,ih)':(iw-ow)/2:0,scale=440:440,format=rgba,"
+                    "geq=r='if(lte(hypot(X-220,Y-220),204),r(X,Y),255)':g='if(lte(hypot(X-220,Y-220),204),g(X,Y),255)':b='if(lte(hypot(X-220,Y-220),204),b(X,Y),255)':"
+                    "a='255*clip(219-hypot(X-220,Y-220),0,1)',scale=170:170[face]", "[plain][face]overlay=W-w-20:H-h-20[v]"]
+    else:
+        filters.append("[plain]null[v]")
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[a]",
                     "-t", f"{total:.2f}", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
                     "-movflags", "+faststart", str(ROOT / "docs/demo.mp4")], check=True)

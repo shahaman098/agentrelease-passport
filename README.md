@@ -1,8 +1,23 @@
+<div align="center">
+
 # AgentRelease Passport
 
-**Passport control for AI agent code.** A small pull request can quietly give an AI agent a new place to send your data. This gate traces routes from the agent's entry points to the outside world, stops the ones nobody approved, and checks any fix an AI suggests.
+**Passport control for AI agent code.**<br>
+See where a pull request can send your data before you ship it.
 
-Built for SLAY HACKS 2026.
+[![checks](https://github.com/shahaman098/agentrelease-passport/actions/workflows/checks.yml/badge.svg)](https://github.com/shahaman098/agentrelease-passport/actions/workflows/checks.yml) ![Python 3.9 or newer](https://img.shields.io/badge/python-3.9%2B-17263a) ![No packages to install](https://img.shields.io/badge/packages%20to%20install-none-2e7d4f) ![Built for SLAY HACKS 2026](https://img.shields.io/badge/SLAY%20HACKS-2026-b3261e)
+
+**[Live demo](https://shahaman098.github.io/agentrelease-passport/)** · **[Video (2 min)](https://youtu.be/syiTUYsMKCg)** · [Use it](#use-it-on-your-project) · [Real commits](#tested-on-real-commits) · [How AI is used](#how-ai-is-used) · [Limits](#limitations-and-scope-statement)
+
+<a href="https://youtu.be/syiTUYsMKCg"><img src="docs/screenshots/video.png" width="760" alt="Watch the two-minute demo video"></a>
+
+</div>
+
+A small pull request can quietly give an AI agent a new place to send your data. This gate traces routes from the agent's entry points to the outside world, stops the ones nobody approved, and checks any fix an AI suggests.
+
+## How it works
+
+![The gate reads a pull request without running it, maps the routes to web addresses, compares them with the last release, then clears it, stops it or asks a person. If it is stopped, an AI suggests a fix that goes through the same check.](docs/screenshots/how-it-works.png)
 
 ## Why it matters
 
@@ -12,9 +27,18 @@ GitHub's [scan for AI applications](https://docs.github.com/en/code-security/con
 
 ## Try it
 
-**[Open the live demo](https://shahaman098.github.io/agentrelease-passport/)** or [watch the video](https://shahaman098.github.io/agentrelease-passport/demo.mp4). The page runs the real gate in your browser. Nothing to install and no key needed.
+**[Open the live demo](https://shahaman098.github.io/agentrelease-passport/)**. The page runs the real gate in your browser. Nothing to install and no key needed.
 
-[![A pull request stopped, with its route](docs/screenshots/web-1-hidden-webhook.png)](https://shahaman098.github.io/agentrelease-passport/)
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/web-6-real-commit.png" alt="Real commit: stopped"><br><b>A real commit.</b> It never mentions this address, but a new page leads to it.</td>
+<td width="50%"><img src="docs/screenshots/web-3-switch.png" alt="Webhook behind a switch: stopped"><br><b>Behind a switch.</b> The webhook hides behind a setting and is still stopped.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/web-4-needs-a-person.png" alt="Destination chosen at runtime: needs a person"><br><b>Not sure? It asks.</b> The address is only known at runtime, so a person decides.</td>
+<td><img src="docs/screenshots/web-5-your-own-code.png" alt="Your own code: stopped"><br><b>Your own code.</b> Paste an agent and see where it can send data.</td>
+</tr>
+</table>
 
 1. **Hidden webhook** is stopped at the border. The map shows the way out of the agent, and every step links to its line.
 2. Choose **Ask the AI for a fix**. The first two suggestions are rejected and the third is accepted.
@@ -409,4 +433,4 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - The smoke entry really runs (`python3 -B -m agent.smoke`), reads `agent/smoke_fixtures/tickets.json`, computes a hash digest, and fails if the fixture or output signature changes. It is offline by construction.
 - The demo page replays recorded model replies. The gate's checks on them are live.
 - The GitHub Action is tested against a temporary git repository, and the `checks` workflow runs it on GitHub against two bundled examples. It has not been used on a real team's pull requests yet.
-- `docs/demo.mp4` shows the real page. Its voice is synthetic, and five scenes have captions instead. `docs/demo.srt` has subtitles.
+- The video (`docs/demo.mp4`) shows the real page and real output. The voice and face are the author's, and AI tools helped script and edit it. `docs/demo.srt` has subtitles.
