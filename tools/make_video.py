@@ -31,11 +31,11 @@ SCENES = [
     ("clear", "Apply it, check again, and the code is cleared."),
     ("switch", None),
     ("own", None),
-    ("real", None),
     ("runtime", "Some code picks its destination while it's running. The gate can't trace that, so it doesn't guess. It asks for a person."),
+    ("real", None),
     ("github", None),
-    ("branches", None),
     ("results", "We ran three models on two broken pull requests, three times each. On the webhook, only two of nine first fixes were accepted. Within three tries, eight of nine were. It's a small test, but it's why the checker matters."),
+    ("branches", None),
     ("end", "It covers part of Python, and it isn't a security guarantee. But it makes a hidden route visible before you ship it."),
 ]
 
@@ -116,7 +116,7 @@ def main():
         born = time.monotonic()
 
         def zoom():
-            page.add_style_tag(content="html{zoom:1.45} textarea{height:330px!important}")
+            page.add_style_tag(content="html{zoom:1.45} textarea{height:250px!important}")
 
         def show(selector, block="center"):
             page.locator(selector).first.evaluate("(n,b)=>n.scrollIntoView({behavior:'smooth',block:b})", block)
@@ -152,11 +152,15 @@ def main():
                 zoom()
                 page.locator(".stamp").wait_for(timeout=60000)
             elif name == "verdict":
+                show("#map", "start")
+                page.wait_for_timeout(6500)
                 show(".stamp", "start")
             elif name == "jump":
                 page.locator(".route button").nth(3).click()
                 page.wait_for_timeout(4200)
                 page.locator(".route button").nth(4).click()
+                page.wait_for_timeout(600)
+                page.screenshot(path=str(WORK / "hook.png"))
             elif name == "ask":
                 show("#aiCard", "start")
             elif name == "reject":
@@ -170,10 +174,10 @@ def main():
                 page.locator(".try.yes summary").click()
             elif name == "clear":
                 page.locator(".try.yes button").click()
-                show(".stamp", "center")
+                show(".cases", "start")
             elif name == "runtime":
                 page.locator("[data-case=reach-unknown]").click()
-                show(".stamp", "center")
+                show(".cases", "start")
             elif name == "results":
                 page.set_content(SLIDE % ("Webhook fixes the gate accepted", "<div>First try: <b>2 of 9</b></div><div>Within three tries: <b>8 of 9</b></div><p style='font-size:25px;color:#5b6878'>GPT-5.4 mini, Claude Sonnet 5.6 and Gemini 3 Flash, 3 runs each. On the easier runtime case, all 9 first fixes were accepted.</p>"))
             elif name == "end":
@@ -201,16 +205,19 @@ def main():
     gap = max(0, starts["page"] - 0.2 - keep)
     starts = {k: v - gap if v > keep else v for k, v in starts.items()}
     total -= gap
-    # Chrome can record the first page at the wrong size, so show its screenshot instead.
-    inputs = ["-i", str(video), "-i", str(WORK / "title.png")]
+    # Chrome can record the first page at the wrong size, so show its screenshot, then zoom in on the hidden address.
+    inputs = ["-i", str(video), "-i", str(WORK / "title.png"), "-i", str(WORK / "hook.png")]
     filters = [f"[0:v]select='lt(t,{keep:.2f})+gte(t,{keep + gap:.2f})',setpts=N/25/TB[cut]",
-               f"[cut][1:v]overlay=enable='lt(t,{keep:.2f})'[v]"]
+               f"[cut][1:v]overlay=enable='lt(t,{keep:.2f})'[title]",
+               "[2:v]scale=3840:-1,zoompan=z='min(1+0.0035*on,1.7)':x='(iw-iw/zoom)*0.12':y='(ih-ih/zoom)*0.42'"
+               f":d={int((keep - 4.6) * 25)}:s=1920x1080:fps=25,setpts=PTS+4.6/TB[hook]",
+               f"[title][hook]overlay=enable='between(t,4.6,{keep:.2f})':eof_action=pass[v]"]
     spoken = [name for name, _ in SCENES if name not in CAPTIONS]
-    for i, name in enumerate(spoken, 2):
+    for i, name in enumerate(spoken, 3):
         inputs += ["-i", str(WORK / f"{name}.wav")]
         ms = int(starts[name] * 1000) + 200
         filters.append(f"[{i}:a]aresample=48000,adelay={ms}:all=1[a{i}]")
-    mix = "".join(f"[a{i}]" for i in range(2, len(spoken) + 2))
+    mix = "".join(f"[a{i}]" for i in range(3, len(spoken) + 3))
     filters.append(f"{mix}amix=inputs={len(spoken)}:normalize=0,loudnorm=I=-16:TP=-1.5[a]")
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[a]",
                     "-t", f"{total:.2f}", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",

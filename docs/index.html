@@ -45,8 +45,23 @@ textarea{width:100%;height:430px;resize:vertical;border:1px solid var(--line);bo
 .try b{display:block;margin-bottom:4px}
 pre{margin:8px 0 0;font:12.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .del{color:var(--stop)}.add{color:var(--go)}
+#verdict p{overflow-wrap:anywhere}
 .small{font-size:14px;color:var(--mute)}
 summary{cursor:pointer;font-size:14px}
+#map{display:grid;grid-template-columns:minmax(0,1fr) 128px minmax(150px,250px);min-height:158px;padding:0;margin-bottom:18px;overflow:hidden}
+.zone{padding:14px 18px 20px;display:flex;flex-direction:column;min-width:0}
+.zone>span{font-size:13px;font-weight:650;color:var(--mute);margin-bottom:auto}
+.hops{display:flex;align-items:center;margin:14px 0 auto;min-width:0}
+.hops button,.dest{border:1px solid var(--navy);border-radius:8px;background:var(--card);padding:8px 10px;font:600 13px/1.3 ui-monospace,Menlo,monospace;min-width:0;overflow-wrap:anywhere;text-align:left}
+.hops i{flex:1 0 14px;height:2px;background:var(--navy);position:relative;overflow:visible}
+.hops i:last-child::after{content:"";position:absolute;right:0;top:-4px;border:5px solid transparent;border-left:8px solid var(--navy);border-right:0}
+.gatepost{position:relative;display:grid;place-items:center;background:repeating-linear-gradient(var(--tone) 0 10px,transparent 10px 18px) center/3px 100% no-repeat}
+.gatepost b{background:var(--tone);color:#fff;border-radius:8px;padding:9px 10px;font-size:14px;line-height:1.25;text-align:center}
+.outside{background:var(--tonebg)}
+.dest{border:2px solid var(--tone);color:var(--tone);margin:14px 0 auto;background:var(--card)}
+#map.BLOCK{--tone:var(--stop);--tonebg:var(--stopbg)}#map.PASS{--tone:var(--go);--tonebg:var(--gobg)}#map.REVIEW{--tone:var(--ask);--tonebg:var(--askbg)}#map.ERROR,#map.wait{--tone:var(--mute);--tonebg:var(--paper)}
+@media(prefers-reduced-motion:no-preference){#map .hops>*{animation:in .3s both;animation-delay:calc(var(--n)*90ms)}#map .gatepost b{animation:slam .3s .75s both}@keyframes in{from{opacity:0;transform:translateX(-10px)}}@keyframes slam{from{opacity:0;transform:scale(1.5)}}}
+@media(max-width:860px){#map{grid-template-columns:minmax(0,1fr)}.hops{flex-direction:column;align-items:flex-start}.hops i{flex:none;width:2px;height:14px;margin-left:16px}.hops i:last-child::after{right:-4px;top:8px;border:5px solid transparent;border-top:8px solid var(--navy);border-bottom:0}.gatepost{padding:12px;background:repeating-linear-gradient(90deg,var(--tone) 0 10px,transparent 10px 18px) center/100% 3px no-repeat}}
 @media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}textarea{height:300px}}
 </style>
 </head>
@@ -63,6 +78,7 @@ summary{cursor:pointer;font-size:14px}
     <button data-case="pr-benign" aria-pressed="false">Safe change</button>
     <button data-case="own-code" aria-pressed="false">Your own code</button>
   </div>
+  <section class="card wait" id="map" aria-label="Route map"><div class="zone"><span>Inside your agent</span></div><div class="gatepost"><b>Checking</b></div><div class="zone outside"><span>Outside world</span></div></section>
   <div class="grid">
     <section class="card" aria-label="Code">
       <h2 id="codeTitle">The pull request</h2>
@@ -163,6 +179,24 @@ function open(name,line){
   const t=$('#code');t.value=files[name];
   if(line){const rows=t.value.split('\n'),start=rows.slice(0,line-1).join('\n').length+(line>1?1:0);t.focus();t.setSelectionRange(start,start+rows[line-1].length);t.scrollTop=Math.max(0,(line-6)*21)}
 }
+function drawMap(r){
+  const map=$('#map');map.className='card '+r.verdict;
+  let hops=[],dest='',word={BLOCK:'Stopped',PASS:'Clear',REVIEW:'Ask a person',ERROR:'Cannot check'}[r.verdict];
+  const all=r.passport?r.passport.entries.flatMap(e=>e.reachable_resources):[];
+  const found=all.find(x=>x.blocking)||(r.verdict==='PASS'?all[0]:null);
+  if(found){
+    const path=found.paths[0].path;hops=path.slice(0,-1);
+    try{dest=new URL(found.url).host}catch{dest=found.url}
+    if(!found.blocking)word='Approved';
+  }else if(r.verdict==='REVIEW'){
+    const f=r.passport.review_findings[0];if(f)hops=[{label:f.file.split('/').pop()+':'+f.line,file:f.file,line:f.line}];
+    dest='Unknown until it runs';
+  }else dest=r.verdict==='PASS'?'Nothing reaches out':'Not known';
+  const left=el('div',null,'zone'),row=el('div',null,'hops');left.append(el('span','Inside your agent'),row);
+  hops.forEach((h,i)=>{const b=el('button',h.label);b.title=h.file+':'+h.line;b.onclick=()=>open(h.file,h.line);const line=el('i');b.style.setProperty('--n',i);line.style.setProperty('--n',i+.5);row.append(b,line)});
+  const post=el('div',null,'gatepost'),right=el('div',null,'zone outside');post.append(el('b',word));right.append(el('span','Outside world'),el('div',dest,'dest'));
+  map.replaceChildren(left,post,right);
+}
 function run(){
   $('#tries').replaceChildren();
   let r;const v=$('#verdict');
@@ -171,7 +205,8 @@ function run(){
     console.warn(e);r={verdict:'ERROR',reasons:['This code was too much for Python in the browser, so nothing is cleared. Python is restarting.']};
     py=null;$('#check').disabled=true;boot().catch(()=>v.append(el('p','Reload the page to continue.')));
   }
-v.replaceChildren(el('div',{BLOCK:'STOPPED',PASS:'CLEARED',REVIEW:'NEEDS A PERSON',ERROR:'CANNOT CHECK'}[r.verdict],'stamp '+r.verdict));
+  drawMap(r);
+  v.replaceChildren(el('div',{BLOCK:'STOPPED',PASS:'CLEARED',REVIEW:'NEEDS A PERSON',ERROR:'CANNOT CHECK'}[r.verdict],'stamp '+r.verdict));
   const p=r.passport;
   if(r.verdict==='PASS'){
     v.append(el('p','Every route the gate found out of this code is approved.'));

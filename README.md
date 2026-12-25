@@ -10,7 +10,7 @@ Built for SLAY HACKS 2026.
 
 [![A pull request stopped, with its route](docs/screenshots/web-1-hidden-webhook.png)](https://shahaman098.github.io/agentrelease-passport/)
 
-1. **Hidden webhook** is stopped. Follow the route: every step links to its line.
+1. **Hidden webhook** is stopped at the border. The map shows the way out of the agent, and every step links to its line.
 2. Choose **Ask the AI for a fix**. The first two suggestions are rejected and the third is accepted.
 3. **Webhook behind a switch** hides the call behind an environment variable. The gate follows both options and still stops it.
 4. **Real commit** shows [a commit](https://github.com/shahaman098/airlock/commit/f140e7db746dd53f0d64ab078fd70afb64e4c87b) from our project airlock. It adds web pages and never mentions the address the gate finds, but the new upload page leads to it.

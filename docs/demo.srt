@@ -23,23 +23,23 @@ Here's a pull request for a made-up operations agent.
 It adds a weekly digest, and it looks harmless.
 
 7
-00:00:24,390 --> 00:00:25,560
+00:00:24,391 --> 00:00:25,561
 The gate stops it.
 
 8
-00:00:25,560 --> 00:00:32,122
+00:00:25,561 --> 00:00:32,123
 The new publish step can now reach an outside webhook, and nobody approved the credential that needs.
 
 9
-00:00:32,122 --> 00:00:35,760
+00:00:32,123 --> 00:00:35,761
 It shows the whole route: five steps, across four files.
 
 10
-00:00:36,262 --> 00:00:38,536
+00:00:36,262 --> 00:00:38,535
 Every step links to the exact line.
 
 11
-00:00:38,536 --> 00:00:39,575
+00:00:38,535 --> 00:00:39,575
 Here's the call.
 
 12
@@ -47,19 +47,19 @@ Here's the call.
 And here's the address, sitting in a config file a reviewer might skim past.
 
 13
-00:00:45,016 --> 00:00:46,079
+00:00:45,015 --> 00:00:46,079
 Now the AI part.
 
 14
-00:00:46,079 --> 00:00:49,670
+00:00:46,079 --> 00:00:49,669
 A language model gets the findings and suggests a fix.
 
 15
-00:00:49,670 --> 00:00:51,133
+00:00:49,669 --> 00:00:51,132
 But we don't trust it.
 
 16
-00:00:51,133 --> 00:00:57,516
+00:00:51,132 --> 00:00:57,515
 These are recorded replies from a real run, and the gate is checking each one live on this page.
 
 17
@@ -67,23 +67,23 @@ These are recorded replies from a real run, and the gate is checking each one li
 The first fix sounds convincing.
 
 18
-00:01:00,070 --> 00:01:04,047
+00:01:00,070 --> 00:01:04,046
 The gate rejects it, because the address is still in the code.
 
 19
-00:01:04,047 --> 00:01:06,805
+00:01:04,046 --> 00:01:06,804
 The second refers to text that isn't there.
 
 20
-00:01:06,805 --> 00:01:10,268
+00:01:06,804 --> 00:01:10,268
 Each rejection goes back to the model with the reason.
 
 21
-00:01:10,769 --> 00:01:12,221
+00:01:10,769 --> 00:01:12,222
 The third fix passes.
 
 22
-00:01:12,221 --> 00:01:18,102
+00:01:12,222 --> 00:01:18,102
 The AI can't approve its own credential, edit the rules, or open a different way out.
 
 23
@@ -91,77 +91,77 @@ The AI can't approve its own credential, edit the rules, or open a different way
 A person still decides whether to use it.
 
 24
-00:01:21,440 --> 00:01:24,020
+00:01:21,441 --> 00:01:24,021
 Apply it, check again, and the code is cleared.
 
 25
-00:01:24,522 --> 00:01:28,124
+00:01:24,523 --> 00:01:28,125
 Now the webhook hides behind an environment variable.
 
 26
-00:01:28,124 --> 00:01:31,522
+00:01:28,125 --> 00:01:31,523
 The gate follows both options, and still stops it.
 
 27
-00:01:32,026 --> 00:01:33,821
+00:01:32,024 --> 00:01:33,818
 Or paste your own agent.
 
 28
-00:01:33,821 --> 00:01:38,680
+00:01:33,818 --> 00:01:38,678
 This one picks a tool while it runs, and one tool posts to Slack.
 
 29
-00:01:38,680 --> 00:01:40,026
+00:01:38,678 --> 00:01:40,024
 The gate finds it.
 
 30
-00:01:40,528 --> 00:01:49,528
-A real commit: the change never mentions this address, but its new upload page leads to it.
-
-31
-00:01:50,028 --> 00:01:53,208
+00:01:40,526 --> 00:01:43,706
 Some code picks its destination while it's running.
 
-32
-00:01:53,208 --> 00:01:56,139
+31
+00:01:43,706 --> 00:01:46,636
 The gate can't trace that, so it doesn't guess.
 
-33
-00:01:56,139 --> 00:01:57,448
+32
+00:01:46,636 --> 00:01:47,946
 It asks for a person.
 
+33
+00:01:48,449 --> 00:01:57,449
+A real commit: the change never mentions this address, but its new upload page leads to it.
+
 34
-00:01:57,950 --> 00:02:03,950
+00:01:57,952 --> 00:02:03,952
 It also runs as a GitHub Action, so every pull request gets this report.
 
 35
-00:02:04,451 --> 00:02:06,993
-Agents working in parallel?
-
-36
-00:02:06,993 --> 00:02:12,451
-Each branch is safe alone, but together they open a route.
-
-37
-00:02:12,953 --> 00:02:17,252
+00:02:04,454 --> 00:02:08,754
 We ran three models on two broken pull requests, three times each.
 
-38
-00:02:17,252 --> 00:02:21,095
+36
+00:02:08,754 --> 00:02:12,597
 On the webhook, only two of nine first fixes were accepted.
 
-39
-00:02:21,095 --> 00:02:23,636
+37
+00:02:12,597 --> 00:02:15,137
 Within three tries, eight of nine were.
 
-40
-00:02:23,636 --> 00:02:27,023
+38
+00:02:15,137 --> 00:02:18,524
 It's a small test, but it's why the checker matters.
 
+39
+00:02:19,028 --> 00:02:21,569
+Agents working in parallel?
+
+40
+00:02:21,569 --> 00:02:27,028
+Each branch is safe alone, but together they open a route.
+
 41
-00:02:27,533 --> 00:02:31,081
+00:02:27,530 --> 00:02:31,078
 It covers part of Python, and it isn't a security guarantee.
 
 42
-00:02:31,081 --> 00:02:34,333
+00:02:31,078 --> 00:02:34,330
 But it makes a hidden route visible before you ship it.
