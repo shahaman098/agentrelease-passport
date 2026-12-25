@@ -58,7 +58,7 @@ This is a small test on made-up code. Most first-try rejections were for leaving
 
 ## Requirements and install
 
-- Python 3.9 or newer. Tested with Python 3.14.8.
+- Python 3.9 or newer. Tested with 3.9, 3.10, 3.11, 3.12, 3.13 and 3.14.
 - No packages to install. Every command except `repair` works with no API key and no network.
 - The gate is offline: the analyzer uses `ast` plus a local policy JSON, and the smoke command runs against bundled local fixture files.
 
@@ -84,6 +84,8 @@ ERROR [parse_error]: SyntaxError in broken/entry.py:2: '[' was never closed (exi
 
 Demo path result: ALL EXPECTED STATES OBSERVED
 ```
+
+Python 3.9 words the last error differently (`broken/entry.py:3: invalid syntax`).
 
 Exit code is `0` when every expected state is observed.
 

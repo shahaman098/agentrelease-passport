@@ -1,5 +1,6 @@
 """Routes hidden behind ordinary Python: runtime choices, decorators, imports, special methods, libraries."""
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -525,6 +526,8 @@ def run(x):
 class TestRuntimeChoice(unittest.TestCase):
     def test_a_route_behind_a_runtime_choice_is_stopped_and_shown(self):
         for name, body in STOPPED.items():
+            if name == "match statement" and sys.version_info < (3, 10):
+                continue  # Python 3.9 has no match statement
             with self.subTest(name):
                 result = verdict(body)
                 self.assertEqual(result["verdict"], "BLOCK")

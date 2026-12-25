@@ -649,7 +649,7 @@ class TestF4Hardening(unittest.TestCase):
         self.assertEqual(parse_res.returncode, 2)
         self.assertIn("ERROR", parse_res.stderr)
         self.assertIn("parse_error", parse_res.stderr)
-        self.assertIn("broken/entry.py:2", parse_res.stderr)
+        self.assertRegex(parse_res.stderr, r"broken/entry\.py:[23]")  # Python 3.9 reports the line after
 
         parse_json = run_cli("check", "fixtures/neg-parse-error", "--format", "json")
         self.assertEqual(parse_json.returncode, 2)

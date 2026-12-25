@@ -69,6 +69,11 @@ class Val:
         return f"Val({self.kind!r}, {self.value!r}, origin={self.origin!r})"
 
 
+# Python 3.9 has no match statement, and except* came in 3.11.
+MATCH = (ast.Match,) if hasattr(ast, "Match") else ()
+TRY = (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
+# Blocks that can set up names at the top of a file.
+FILE_BLOCKS = (ast.If, ast.With, ast.For, ast.While, *TRY, *MATCH)
 # HTTP clients that take the address up front, so later calls show only a path.
 HTTP_CLIENTS = {"httpx.Client", "httpx.AsyncClient", "aiohttp.ClientSession"}
 # Libraries whose only job is to reach another service. The gate cannot see where, so it asks.
@@ -386,7 +391,7 @@ class Analyzer:
         queue = list(module.tree.body)
         while queue:
             stmt = queue.pop(0)
-            if isinstance(stmt, (ast.If, ast.Try, getattr(ast, "TryStar", ast.Try), ast.With, ast.For, ast.While, ast.Match)):
+            if isinstance(stmt, FILE_BLOCKS):
                 for part in getattr(stmt, "handlers", []) + getattr(stmt, "cases", []) + [stmt]:
                     for field in ("body", "orelse", "finalbody"):
                         queue += getattr(part, field, [])
@@ -460,7 +465,7 @@ class Analyzer:
                         self.assign_targets([stmt.target], val, ctx)
                 elif isinstance(stmt, ast.AugAssign):
                     self._exec_augassign(stmt, ctx)
-                elif isinstance(stmt, (ast.If, ast.Try, getattr(ast, "TryStar", ast.Try), ast.With, ast.For, ast.While, ast.Match)):
+                elif isinstance(stmt, FILE_BLOCKS):
                     self.exec_stmt(stmt, ctx)
             except (_ReturnSignal, _RaiseSignal, _BreakSignal, _ContinueSignal):
                 pass
@@ -1839,7 +1844,7 @@ class Analyzer:
                 for value in managers:
                     self.call_dunder(value, ("__exit__", "__aexit__"), ctx, stmt)
             return
-        if isinstance(stmt, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+        if isinstance(stmt, TRY):
             env_before = dict(ctx.env)
             try:
                 self.exec_block(stmt.body, ctx)
@@ -1903,7 +1908,7 @@ class Analyzer:
             return
         if isinstance(stmt, (ast.Pass, ast.Global, ast.Nonlocal)):
             return
-        if isinstance(stmt, ast.Match):
+        if isinstance(stmt, MATCH):
             self.eval_expr(stmt.subject, ctx)
             case_envs = []
             for case in stmt.cases:
