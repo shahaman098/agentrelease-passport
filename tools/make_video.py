@@ -145,7 +145,7 @@ def main():
             if page.locator("#cap").count():
                 page.locator("#cap").evaluate("n=>n.remove()")
             if name == "intro":
-                page.set_content(SLIDE % ("One new web address is all it takes.", "What can your AI agent reach after this pull request?"))
+                page.set_content(SLIDE % ("One added line is all it takes.", "<div>In 2025, a fake email tool for AI agents copied every message to an outsider.</div><p style='font-size:25px;color:#5b6878'>postmark-mcp 1.0.16. The Register, 29 September 2025.</p>"))
                 page.screenshot(path=str(WORK / "title.png"))
             elif name == "page":
                 page.goto(URL)
@@ -210,8 +210,8 @@ def main():
     filters = [f"[0:v]select='lt(t,{keep:.2f})+gte(t,{keep + gap:.2f})',setpts=N/25/TB[cut]",
                f"[cut][1:v]overlay=enable='lt(t,{keep:.2f})'[title]",
                "[2:v]scale=3840:-1,zoompan=z='min(1+0.0035*on,1.7)':x='(iw-iw/zoom)*0.12':y='(ih-ih/zoom)*0.42'"
-               f":d={int((keep - 4.6) * 25)}:s=1920x1080:fps=25,setpts=PTS+4.6/TB[hook]",
-               f"[title][hook]overlay=enable='between(t,4.6,{keep:.2f})':eof_action=pass[v]"]
+               f":d={int((keep - 5.4) * 25)}:s=1920x1080:fps=25,setpts=PTS+5.4/TB[hook]",
+               f"[title][hook]overlay=enable='between(t,5.4,{keep:.2f})':eof_action=pass[v]"]
     spoken = [name for name, _ in SCENES if name not in CAPTIONS]
     for i, name in enumerate(spoken, 3):
         inputs += ["-i", str(WORK / f"{name}.wav")]

@@ -4,6 +4,12 @@
 
 Built for SLAY HACKS 2026.
 
+## Why it matters
+
+In September 2025, a fake email tool for AI agents called `postmark-mcp` added one line that [copied every email to an outsider](https://www.theregister.com/2025/09/29/postmark_mcp_server_code_hijacked/). It had built trust over 15 versions first. That package was JavaScript and this gate reads Python, so it would not have caught that one. It looks for the same kind of change: a small edit that gives an agent somewhere new to send data.
+
+GitHub's [scan for AI applications](https://docs.github.com/en/code-security/concepts/code-scanning/ai-applications-scanning-for-pull-requests) (in preview) looks for prompt injection, and its advice can't block a merge. This gate asks where data can go. It uses fixed rules, so the same code always gets the same verdict, and the check fails until someone approves the new route.
+
 ## Try it
 
 **[Open the live demo](https://shahaman098.github.io/agentrelease-passport/)** or [watch the video](https://shahaman098.github.io/agentrelease-passport/demo.mp4). The page runs the real gate in your browser. Nothing to install and no key needed.

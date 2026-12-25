@@ -8,7 +8,11 @@
 - **Built with:** Python, Pyodide, JavaScript, HTML, CSS, GPT-5.4 mini, Claude Sonnet 5.6, Gemini 3 Flash
 
 ## Inspiration
-AI agents read tickets, files and messages. One new web address in a pull request can send all of that somewhere new. The address may sit in a config file, five steps away from the code that uses it, so a reviewer can easily miss it.
+AgentRelease Passport is a pull request check for small teams that build AI agents in Python. It stops a change that gives the agent a new, unapproved place to send data.
+
+This kind of leak is real. In September 2025, a fake email tool for AI agents called `postmark-mcp` added one line that [copied every email to an outsider](https://www.theregister.com/2025/09/29/postmark_mcp_server_code_hijacked/). It had built trust over 15 versions first.
+
+Agents read tickets, files and messages, so one new address can send all of that somewhere new. The address may sit in a config file, five steps away from the code that uses it, where a reviewer can easily miss it.
 
 ## What it does
 AgentRelease Passport compares a pull request with the last release and answers one question: **what can this agent reach now that it couldn't before?**
@@ -17,7 +21,12 @@ AgentRelease Passport compares a pull request with the last release and answers 
 - **It says when it doesn't know.** If code picks its destination while running, the gate asks for a person instead of guessing.
 - **It gets an AI to suggest a fix, then checks the fix.** Rejected fixes go back to the model with the reason.
 
-It is for small teams that ship AI agents and don't have a security reviewer for every change. It runs as a check on each pull request through a GitHub Action, or you can paste a single agent file into the demo page. It can also check several branches at once, for teams whose coding agents work in parallel.
+It is for teams that don't have a security reviewer for every change. It runs as a check on each pull request through a GitHub Action, or you can paste a single agent file into the demo page. It can also check several branches at once, for teams whose coding agents work in parallel.
+
+## How it differs from GitHub's scanner
+GitHub has its own [scan for AI applications](https://docs.github.com/en/code-security/concepts/code-scanning/ai-applications-scanning-for-pull-requests) in preview. It uses AI to look for prompt injection, needs a paid security licence, and gives advice that can't be used to block a merge.
+
+We ask a narrower question: where can this agent send data now that it couldn't before? The answer comes from fixed rules, so the same code always gets the same verdict, and the check fails until someone approves the new route. The two would work well together.
 
 ## How we use AI
 A language model writes the fix. The gate, which is ordinary code, decides whether it counts. The model can't approve its own credential, change the rules, open a new route or hide the old one. Its code is never run, and a person applies the result.
@@ -25,6 +34,8 @@ A language model writes the fix. The gate, which is ordinary code, decides wheth
 We tested three models on two broken pull requests, three times each. On the hidden webhook, 2 of 9 first fixes were accepted, and 8 of 9 within three tries. On the easier case, all 9 passed first time. It is a small test on made-up code. Most first rejections were for leaving the blocked address in the source, a strict rule our instructions to the model did not mention.
 
 ## How we built it
+The first commit is from 19 December 2026.
+
 The gate reads Python code without running it, and follows calls, imports, config values and plugins from each entry point to a web address. It uses only Python's standard library, so the same code runs on the command line and in the demo page through Pyodide. There are 70 tests, including one for each way we thought an AI could fake a fix.
 
 ## Challenges
@@ -48,7 +59,7 @@ Support for TypeScript, and a test with teams outside our own.
 **Adaption** is reached through its Python library. While reading its documentation, we found that our gate cleared code uploading a dataset that way. Now any library the gate does not know goes to a person, who can approve it. We have not used Adaption's models or data tools in this project.
 
 ## Limits
-It covers a subset of Python and is not a security guarantee. It can still miss a route when it has no way to know what is being called. The README lists the known gaps. Apart from the real commit, the example agents are made up, and the demo page replays recorded model replies while checking them live.
+It covers a subset of Python and is not a security guarantee. The `postmark-mcp` line was JavaScript and a hidden copy on an email, so this gate would not have caught it. It can still miss a route when it has no way to know what is being called. The README lists the known gaps. Apart from the real commit, the example agents are made up, and the demo page replays recorded model replies while checking them live.
 
 ## Built with AI help
 AI coding tools helped write the code, tests and text. The video uses a synthetic voice.

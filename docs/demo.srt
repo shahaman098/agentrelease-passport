@@ -23,7 +23,7 @@ Here's a pull request for a made-up operations agent.
 It adds a weekly digest, and it looks harmless.
 
 7
-00:00:24,391 --> 00:00:25,561
+00:00:24,392 --> 00:00:25,561
 The gate stops it.
 
 8
@@ -31,137 +31,137 @@ The gate stops it.
 The new publish step can now reach an outside webhook, and nobody approved the credential that needs.
 
 9
-00:00:32,123 --> 00:00:35,761
+00:00:32,123 --> 00:00:35,762
 It shows the whole route: five steps, across four files.
 
 10
-00:00:36,262 --> 00:00:38,535
+00:00:36,266 --> 00:00:38,539
 Every step links to the exact line.
 
 11
-00:00:38,535 --> 00:00:39,575
+00:00:38,539 --> 00:00:39,579
 Here's the call.
 
 12
-00:00:39,575 --> 00:00:44,512
+00:00:39,579 --> 00:00:44,516
 And here's the address, sitting in a config file a reviewer might skim past.
 
 13
-00:00:45,015 --> 00:00:46,079
+00:00:45,020 --> 00:00:46,084
 Now the AI part.
 
 14
-00:00:46,079 --> 00:00:49,669
+00:00:46,084 --> 00:00:49,674
 A language model gets the findings and suggests a fix.
 
 15
-00:00:49,669 --> 00:00:51,132
+00:00:49,674 --> 00:00:51,137
 But we don't trust it.
 
 16
-00:00:51,132 --> 00:00:57,515
+00:00:51,137 --> 00:00:57,520
 These are recorded replies from a real run, and the gate is checking each one live on this page.
 
 17
-00:00:58,018 --> 00:01:00,070
+00:00:58,022 --> 00:01:00,075
 The first fix sounds convincing.
 
 18
-00:01:00,070 --> 00:01:04,046
+00:01:00,075 --> 00:01:04,051
 The gate rejects it, because the address is still in the code.
 
 19
-00:01:04,046 --> 00:01:06,804
+00:01:04,051 --> 00:01:06,809
 The second refers to text that isn't there.
 
 20
-00:01:06,804 --> 00:01:10,268
+00:01:06,809 --> 00:01:10,272
 Each rejection goes back to the model with the reason.
 
 21
-00:01:10,769 --> 00:01:12,222
+00:01:10,776 --> 00:01:12,229
 The third fix passes.
 
 22
-00:01:12,222 --> 00:01:18,102
+00:01:12,229 --> 00:01:18,110
 The AI can't approve its own credential, edit the rules, or open a different way out.
 
 23
-00:01:18,102 --> 00:01:20,939
+00:01:18,110 --> 00:01:20,946
 A person still decides whether to use it.
 
 24
-00:01:21,441 --> 00:01:24,021
+00:01:21,450 --> 00:01:24,030
 Apply it, check again, and the code is cleared.
 
 25
-00:01:24,523 --> 00:01:28,125
+00:01:24,533 --> 00:01:28,135
 Now the webhook hides behind an environment variable.
 
 26
-00:01:28,125 --> 00:01:31,523
+00:01:28,135 --> 00:01:31,533
 The gate follows both options, and still stops it.
 
 27
-00:01:32,024 --> 00:01:33,818
+00:01:32,037 --> 00:01:33,832
 Or paste your own agent.
 
 28
-00:01:33,818 --> 00:01:38,678
+00:01:33,832 --> 00:01:38,691
 This one picks a tool while it runs, and one tool posts to Slack.
 
 29
-00:01:38,678 --> 00:01:40,024
+00:01:38,691 --> 00:01:40,037
 The gate finds it.
 
 30
-00:01:40,526 --> 00:01:43,706
+00:01:40,539 --> 00:01:43,719
 Some code picks its destination while it's running.
 
 31
-00:01:43,706 --> 00:01:46,636
+00:01:43,719 --> 00:01:46,649
 The gate can't trace that, so it doesn't guess.
 
 32
-00:01:46,636 --> 00:01:47,946
+00:01:46,649 --> 00:01:47,959
 It asks for a person.
 
 33
-00:01:48,449 --> 00:01:57,449
+00:01:48,461 --> 00:01:57,461
 A real commit: the change never mentions this address, but its new upload page leads to it.
 
 34
-00:01:57,952 --> 00:02:03,952
+00:01:57,965 --> 00:02:03,965
 It also runs as a GitHub Action, so every pull request gets this report.
 
 35
-00:02:04,454 --> 00:02:08,754
+00:02:04,467 --> 00:02:08,766
 We ran three models on two broken pull requests, three times each.
 
 36
-00:02:08,754 --> 00:02:12,597
+00:02:08,766 --> 00:02:12,610
 On the webhook, only two of nine first fixes were accepted.
 
 37
-00:02:12,597 --> 00:02:15,137
+00:02:12,610 --> 00:02:15,150
 Within three tries, eight of nine were.
 
 38
-00:02:15,137 --> 00:02:18,524
+00:02:15,150 --> 00:02:18,537
 It's a small test, but it's why the checker matters.
 
 39
-00:02:19,028 --> 00:02:21,569
+00:02:19,039 --> 00:02:21,580
 Agents working in parallel?
 
 40
-00:02:21,569 --> 00:02:27,028
+00:02:21,580 --> 00:02:27,039
 Each branch is safe alone, but together they open a route.
 
 41
-00:02:27,530 --> 00:02:31,078
+00:02:27,540 --> 00:02:31,088
 It covers part of Python, and it isn't a security guarantee.
 
 42
-00:02:31,078 --> 00:02:34,330
+00:02:31,088 --> 00:02:34,340
 But it makes a hidden route visible before you ship it.
