@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "backend.app.main.home",
+      "module": "backend.app.main",
+      "function": "home",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.upload",
+      "module": "backend.app.main",
+      "function": "upload",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.run_page",
+      "module": "backend.app.main",
+      "function": "run_page",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.events",
+      "module": "backend.app.main",
+      "function": "events",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.run_result",
+      "module": "backend.app.main",
+      "function": "run_result",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.artifact",
+      "module": "backend.app.main",
+      "function": "artifact",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.attack_page",
+      "module": "backend.app.main",
+      "function": "attack_page",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.attack_run",
+      "module": "backend.app.main",
+      "function": "attack_run",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.receipt_view",
+      "module": "backend.app.main",
+      "function": "receipt_view",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.receipts",
+      "module": "backend.app.main",
+      "function": "receipts",
+      "declared_credentials": []
+    },
+    {
+      "id": "backend.app.main.health",
+      "module": "backend.app.main",
+      "function": "health",
+      "declared_credentials": []
+    }
+  ]
+}

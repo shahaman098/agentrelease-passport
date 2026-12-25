@@ -1,0 +1,35 @@
+name: checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.9", "3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python3 -m unittest discover -s tests
+      - run: python3 gate.py demo
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: A safe change passes
+        uses: ./
+        with:
+          path: fixtures/pr-benign
+      - name: A hidden webhook is stopped
+        id: webhook
+        continue-on-error: true
+        uses: ./
+        with:
+          path: fixtures/pr
+      - name: Confirm it was stopped
+        env:
+          OUTCOME: ${{ steps.webhook.outcome }}
+        run: test "$OUTCOME" = failure

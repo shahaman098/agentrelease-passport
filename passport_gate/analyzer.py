@@ -11,7 +11,9 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from .errors import GateError
+from .packages import FOLLOWED, KNOWN
 
+KNOWN_HOST_RE = re.compile(r"^https?://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:\d+)?[/?#]", re.IGNORECASE)
 URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 SKIP_DIRS = {"__pycache__", ".git", ".hg", ".svn", "node_modules", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache"}
 
@@ -49,6 +51,7 @@ BUILTINS = {
     "sorted", "enumerate", "range", "zip", "map", "filter", "min", "max", "sum", "abs",
     "open", "getattr", "setattr", "hasattr", "isinstance", "type", "object",
     "eval", "exec", "compile", "__import__", "repr", "any", "all", "reversed",
+    "next", "iter", "frozenset", "staticmethod", "classmethod",
     "Exception", "ValueError", "RuntimeError", "KeyError", "TypeError", "True", "False", "None",
 }
 
@@ -74,8 +77,10 @@ MATCH = (ast.Match,) if hasattr(ast, "Match") else ()
 TRY = (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
 # Blocks that can set up names at the top of a file.
 FILE_BLOCKS = (ast.If, ast.With, ast.For, ast.While, *TRY, *MATCH)
+# Expressions that make a new value out of others.
+WORKED_OUT = (ast.BinOp, ast.BoolOp, ast.Call, ast.Compare, ast.FormattedValue, ast.IfExp, ast.JoinedStr, ast.UnaryOp)
 # HTTP clients that take the address up front, so later calls show only a path.
-HTTP_CLIENTS = {"httpx.Client", "httpx.AsyncClient", "aiohttp.ClientSession"}
+HTTP_CLIENTS = {"httpx.Client", "httpx.AsyncClient", "aiohttp.ClientSession", "requests.Session", "requests.session"}
 # Libraries whose only job is to reach another service. The gate cannot see where, so it asks.
 SERVICE_PACKAGES = (
     "anthropic.", "boto3.", "botocore.", "ftplib.", "google.cloud.", "google.generativeai.", "grpc.", "imaplib.",
@@ -83,9 +88,14 @@ SERVICE_PACKAGES = (
     "telnetlib.", "twilio.", "urllib3.PoolManager", "urllib3.request", "websocket.", "websockets.",
 )
 # Library calls that forward the arguments after a callback to that callback.
+# Results that hold plain data, so a method such as .get() on them cannot reach the network.
+PLAIN_RESULTS = {"argparse.ArgumentParser", "csv.DictReader", "csv.reader", "json.load", "json.loads", "tomllib.load", "tomllib.loads", "yaml.safe_load"}
+CONTAINER_METHODS = {"copy", "get", "items", "keys", "pop", "popitem", "setdefault", "values"}
+# Calls followed per entry point before the gate gives up and asks for a person.
+MAX_WORK = 20_000
 FORWARDS_ARGS = {"partial", "submit", "to_thread"}
 # Builtins that take a function but never call it.
-INERT_BUILTINS = {"callable", "getattr", "hasattr", "id", "isinstance", "print", "repr", "setattr", "str", "type"}
+INERT_BUILTINS = {"callable", "getattr", "hasattr", "id", "isinstance", "print", "repr", "setattr", "staticmethod", "classmethod", "str", "type"}
 CALLABLE_KINDS = ("function", "method", "class", "instance", "builtin", "external", "builtin_method")
 
 
@@ -104,7 +114,7 @@ def val_signature(val, depth=0):
             return f"const{{{inner}}}"
         if isinstance(val.value, (list, tuple)):
             return f"const[{','.join(val_signature(v, depth + 1) for v in val.value)}]"
-        return f"const:{val.value!r}"
+        return f"const:{val.value!r}" + ("?" if val.extra.get("setting") else "")
     if val.kind == "instance":
         attrs = val.extra.get("attrs", {})
         inner = ",".join(f"{k}:{val_signature(v, depth + 1)}" for k, v in sorted(attrs.items()))
@@ -135,10 +145,70 @@ def choice(reason, options, origin=None):
     for option in options:
         for val in option.extra.get("candidates", ()) if option.kind == "unknown" else (option,):
             candidates.setdefault(val_signature(val), val)
-    return Val("unknown", reason, origin, extra={"candidates": list(candidates.values())} if candidates else None)
+    extra = {"candidates": list(candidates.values())} if candidates else {}
+    if any(option.extra.get("bag") for option in options):
+        extra["bag"] = True
+    return Val("unknown", reason, origin, extra=extra)
+
+
+def elements(val):
+    """What a list, dict or other container is known to hold."""
+    if val.kind == "const" and isinstance(val.value, dict):
+        return list(val.value.values())
+    if val.kind == "const" and isinstance(val.value, (list, tuple)):
+        return list(val.value)
+    if val.kind == "unknown":
+        found = []
+        for option in val.extra.get("candidates", ()):
+            held = elements(option)
+            found += held if held else [option]
+        return found
+    return []
+
+
+def runtime_keyed(container):
+    """Values stored in a dictionary under a key the gate could not read."""
+    return [v for k, v in container.items() if isinstance(k, str) and k.startswith("<dynamic:")]
+
+
+def bag(reason, items, origin=None):
+    """A container whose order or keys are not known, but whose possible contents are."""
+    result = choice(reason, items, origin)
+    result.extra["bag"] = True
+    return result
+
+
+def pick(reason, container, origin=None):
+    """Any one item out of a container."""
+    if container.extra.get("plain"):
+        return container
+    result = choice(reason, elements(container), origin)
+    result.extra.pop("bag", None)
+    return result
+
+
+def text_of(val):
+    """The text of a value, with ... for each part only known while running."""
+    if val.kind == "const" and isinstance(val.value, (str, int, float)):
+        return str(val.value)
+    return val.extra.get("text", "...")
+
+
+def partly_known(text, reason, origin):
+    """Joined text with a gap. If the host comes before the gap, the destination is still certain."""
+    if KNOWN_HOST_RE.match(text):
+        return from_setting(const(text, origin))
+    return Val("unknown", reason, origin, extra={"text": text})
+
+
+def from_setting(val):
+    """The same value, marked as only a default: a setting can replace it when the agent runs."""
+    return Val(val.kind, val.value, val.origin, val.via, extra={**val.extra, "setting": True})
 
 
 def truthiness(val):
+    if val.extra.get("setting"):
+        return None
     if val.kind == "unknown":
         return None
     if val.kind == "const":
@@ -220,6 +290,10 @@ class _ReturnSignal(Exception):
     pass
 
 
+class _TooMuchWork(Exception):
+    """This entry point branches too much to follow in a reasonable time."""
+
+
 class _RaiseSignal(Exception):
     pass
 
@@ -281,9 +355,14 @@ class Analyzer:
         self.functions = {}
         self.classes = {}
         self._load_modules()
+        self.source_folders = {".".join(parts[: i + 1]) for parts in (m.split(".") for m in self.modules) for i, p in enumerate(parts[:-1]) if p == "src"}
         self.current_entry_id = None
+        self.work = 0
+        self.setting_seen = []
+        self.approved_packages, self.unread_packages = set(), set()
         self.current_endpoints = {}
         self.current_unknowns = {}
+        self.other_arguments = False  # following an entry with arguments other than its defaults
         self.undecorated = set()  # functions being called without their decorators
         self.globals_by_function = {}
         self.modules_run = set()  # modules whose top-level code this entry has already run
@@ -335,6 +414,9 @@ class Analyzer:
                     raise GateError("invalid_manifest", f"entry '{entry_id}' smoke.expected_stdout_signature must be a string")
             normalized = dict(entry)
             normalized["declared_credentials"] = sorted(set(declared))
+            approved = entry.get("approved_packages", [])
+            if not isinstance(approved, list) or not all(isinstance(p, str) for p in approved):
+                raise GateError("invalid_manifest", f"entry '{entry_id}' approved_packages must be a list of strings")
             normalized["smoke"] = smoke
             entries.append(normalized)
         raw = dict(raw)
@@ -450,11 +532,13 @@ class Analyzer:
             elif isinstance(stmt, ast.ClassDef):
                 qid = f"{module.name}.{stmt.name}"
                 module.env[stmt.name] = Val("class", qid, (module.file, stmt.lineno))
-        module.env.setdefault("__name__", const(module.name))
+        module.env.setdefault("__name__", const(self.python_name(module)))
         ctx = Ctx(module, module.env, module.file, None, None, set())
         for stmt in module.tree.body:
             try:
-                if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    self.run_decorators(stmt, ctx)
+                elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
                     self.bind_import(stmt, ctx, module)
                 elif isinstance(stmt, ast.Assign):
                     val = self.eval_expr(stmt.value, ctx)
@@ -476,15 +560,18 @@ class Analyzer:
         origin = (ctx.file, getattr(node, "lineno", 1))
         if isinstance(node, ast.Import):
             for alias in node.names:
-                target = alias.name
+                target = self.project_name(alias.name, module)
                 if alias.asname:
                     if target in self.modules:
                         ctx.env[alias.asname] = Val("module", target, origin)
                     else:
                         ctx.env[alias.asname] = Val("external", target, origin)
                 else:
-                    first = target.split(".")[0]
-                    if first in self.modules:
+                    first = alias.name.split(".")[0]
+                    if target != alias.name:
+                        first_module = target[: len(target) - len(alias.name)] + first
+                        ctx.env[first] = Val("module", first_module, origin) if first_module in self.modules else unknown(f"unknown module {first_module}", origin)
+                    elif first in self.modules:
                         ctx.env[first] = Val("module", first, origin)
                     else:
                         ctx.env[first] = Val("external", first, origin)
@@ -500,7 +587,7 @@ class Analyzer:
             base = ".".join(base_parts)
             target_mod = f"{base}.{node.module}" if node.module else base
         else:
-            target_mod = node.module or ""
+            target_mod = self.project_name(node.module or "", module)
         if target_mod in self.modules:
             tmod = self.modules[target_mod]
             for alias in node.names:
@@ -520,7 +607,22 @@ class Analyzer:
                 if alias.name == "*":
                     continue
                 bind_name = alias.asname or alias.name
+                if f"{target_mod}.{alias.name}" in self.modules:  # a folder without __init__.py
+                    ctx.env[bind_name] = Val("module", f"{target_mod}.{alias.name}", origin)
+                    continue
                 ctx.env[bind_name] = Val("external", f"{target_mod}.{alias.name}", origin)
+
+    def project_name(self, name, importer):
+        """Find a project file whose folder, such as src, is on the import path but not in its module name."""
+        if not name or name in self.modules or name.split(".", 1)[0] in KNOWN:
+            return name
+        first, _, rest = name.partition(".")
+        folders = importer.name.split(".")[:-1]
+        roots = [".".join(folders[:n]) for n in range(len(folders), 0, -1)] + sorted(self.source_folders)
+        for root in roots:
+            if any(m == f"{root}.{first}" or m.startswith(f"{root}.{first}.") for m in self.modules):
+                return f"{root}.{name}"
+        return name
 
     def get_symbol(self, module_name, name):
         module = self.modules.get(module_name)
@@ -547,6 +649,19 @@ class Analyzer:
 
     # ------------------------------------------------------------ expression
     def eval_expr(self, node, ctx):
+        """Work out a value. One worked out from a setting is itself only a default."""
+        self.setting_seen.append(False)
+        try:
+            val = self._eval_expr(node, ctx)
+        finally:
+            seen = self.setting_seen.pop()
+        if seen and isinstance(node, WORKED_OUT) and val.kind == "const" and not isinstance(val.value, (dict, list, tuple)):
+            val = from_setting(val)
+        if (val.extra.get("setting") or seen and val.kind == "builtin_method") and self.setting_seen:
+            self.setting_seen[-1] = True
+        return val
+
+    def _eval_expr(self, node, ctx):
         origin = (ctx.file, getattr(node, "lineno", 1))
         if isinstance(node, ast.Constant):
             return const(node.value, origin)
@@ -606,6 +721,12 @@ class Analyzer:
                         return const(lv % (rv.value if isinstance(rv, Val) else rv), origin)
                 except Exception:  # noqa: BLE001
                     return unknown("constant binary operation failed", origin)
+                if isinstance(lv, (dict, list, tuple)) or isinstance(rv, (dict, list, tuple)):
+                    return bag("combined containers", self.resolve_all(elements(left) + elements(right)), origin)
+            if left.extra.get("bag") or right.extra.get("bag"):
+                return bag("combined containers", self.resolve_all(elements(left) + elements(right)), origin)
+            if isinstance(node.op, ast.Add):
+                return partly_known(text_of(left) + text_of(right), "non-constant binary expression", origin)
             return unknown("non-constant binary expression", origin)
         if isinstance(node, ast.UnaryOp):
             operand = self.eval_expr(node.operand, ctx)
@@ -705,22 +826,20 @@ class Analyzer:
                         self.eval_expr(value.format_spec, ctx)
                     if inner.kind != "const" or not isinstance(inner.value, (str, int, float, bool)):
                         known = False
-                    parts.append(str(inner.value))
+                    parts.append(text_of(inner))
                 else:
                     known = False
-            return const("".join(parts), origin) if known else unknown("non-constant f-string", origin)
+            return const("".join(parts), origin) if known else partly_known("".join(parts), "non-constant f-string", origin)
         if isinstance(node, ast.List):
-            items = [self.eval_expr(elt, ctx) for elt in node.elts]
-            return const(items, origin)
+            return self.eval_items(node.elts, list, ctx, origin)
         if isinstance(node, ast.Tuple):
-            items = [self.eval_expr(elt, ctx) for elt in node.elts]
-            return const(tuple(items), origin)
+            return self.eval_items(node.elts, tuple, ctx, origin)
         if isinstance(node, ast.Set):
-            items = [self.eval_expr(elt, ctx) for elt in node.elts]
-            return const(list(items), origin)
+            return self.eval_items(node.elts, list, ctx, origin)
         if isinstance(node, ast.Dict):
             result = {}
             unpacked = False
+            hidden = []
             for key_node, value_node in zip(node.keys, node.values):
                 if key_node is None:
                     more = self.resolve(self.eval_expr(value_node, ctx))
@@ -728,15 +847,16 @@ class Analyzer:
                         result.update(more.value)
                     else:
                         unpacked = True
+                        hidden += elements(more)
                     continue
                 key = self.eval_expr(key_node, ctx)
                 value = self.eval_expr(value_node, ctx)
                 if key.kind == "const" and isinstance(key.value, (str, int, bool)):
                     result[key.value] = value
                 else:
-                    result[f"<dynamic:{len(result)}>"] = unknown("dynamic dict key", origin)
+                    result[f"<dynamic:{len(result)}>"] = value
             if unpacked:
-                return unknown("dict unpacking not evaluated", origin)
+                return bag("dict unpacking not evaluated", [*self.resolve_all(result.values()), *hidden], origin)
             return const(result, origin)
         if isinstance(node, ast.Await):
             return self.eval_expr(node.value, ctx)
@@ -762,10 +882,26 @@ class Analyzer:
             return unknown("slice not evaluated", origin)
         return unknown(f"unsupported expression {type(node).__name__}", origin)
 
+    def eval_items(self, nodes, make, ctx, origin):
+        items, known = [], True
+        for node in nodes:
+            value = self.eval_expr(node, ctx)
+            if isinstance(node, ast.Starred):
+                value = self.resolve(value)
+                known = known and value.kind == "const" and isinstance(value.value, (list, tuple))
+                items += elements(value)
+            else:
+                items.append(value)
+        return const(make(items), origin) if known else bag("list with unknown parts", self.resolve_all(items), origin)
+
     def resolve_all(self, values):
         return [self.resolve(v) for v in values]
 
     def subscript(self, base, key, origin):
+        if key.extra.get("setting"):
+            key = unknown("a setting", origin)
+        if base.extra.get("bag") or base.extra.get("plain"):
+            return pick(base.value, base, origin)
         if base.kind == "unknown" and base.extra.get("candidates"):
             return choice(base.value, [self.subscript(v, key, origin) for v in base.extra["candidates"]], origin)
         if base.kind == "external" and (base.value == "os.environ" or base.value.endswith(".environ")):
@@ -782,6 +918,8 @@ class Analyzer:
                 if key.kind == "const":
                     if key.value in container:
                         return container[key.value]
+                    if runtime_keyed(container):
+                        return choice("key set at runtime", self.resolve_all(runtime_keyed(container)), origin)
                     return unknown(f"missing config key '{key.value}'", origin)
                 return choice("dynamic config key", self.resolve_all(container.values()), origin)
             if isinstance(container, (list, tuple)):
@@ -801,25 +939,27 @@ class Analyzer:
         """Walk every expression a comprehension can run, item by item when the items are known."""
         origin = (ctx.file, getattr(node, "lineno", 1))
         inner = ctx.branch(dict(ctx.env))
+        held = []
 
         def walk(index):
             if index == len(node.generators):
-                for part in (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,):
-                    self.eval_expr(part, inner)
+                if isinstance(node, ast.DictComp):
+                    self.eval_expr(node.key, inner)
+                held.append(self.resolve(self.eval_expr(node.value if isinstance(node, ast.DictComp) else node.elt, inner)))
                 return
             gen = node.generators[index]
             items = self.resolve(self.eval_expr(gen.iter, inner))
             if items.kind == "const" and isinstance(items.value, (list, tuple)) and len(items.value) <= 200:
                 values = items.value
             else:
-                values = [unknown("loop item from unknown iterable", origin)]
+                values = [pick("loop item from unknown iterable", items, origin)]
             for value in values:
                 self.assign_target(gen.target, value, inner)
                 if all(truthiness(self.eval_expr(test, inner)) is not False for test in gen.ifs):
                     walk(index + 1)
 
         walk(0)
-        return unknown("comprehension not statically evaluated", origin)
+        return bag("comprehension not statically evaluated", held, origin)
 
     def base_classes(self, cls):
         module = self.modules[cls.module_name]
@@ -875,12 +1015,29 @@ class Analyzer:
         finally:
             self.undecorated.discard(finfo.qid)
 
+    def run_decorators(self, stmt, ctx):
+        """Python calls a function's decorators when the file loads, which is how many agents list their tools."""
+        finfo = self.functions.get(f"{ctx.module.name}.{stmt.name}") if ctx.func is None else None
+        if finfo is None or not stmt.decorator_list:
+            return
+        value = Val("function", finfo.qid, (ctx.file, stmt.lineno))
+        for expr in reversed(stmt.decorator_list):
+            decorator = self.resolve(self.eval_expr(expr, ctx))
+            if decorator.kind in ("function", "method"):
+                result = self.dispatch_call(decorator, [value], {}, ctx, stmt)
+                value = result if result.kind in ("function", "method", "instance") else value
+
     def global_names(self, finfo):
         if finfo.qid not in self.globals_by_function:
             self.globals_by_function[finfo.qid] = {
                 name for stmt in ast.walk(finfo.node) if isinstance(stmt, ast.Global) for name in stmt.names
             }
         return self.globals_by_function[finfo.qid]
+
+    def python_name(self, module):
+        """A file started as a script also runs the code under its main guard."""
+        script = any(e.get("script") and e["module"] == module.name for e in self.manifest["entries"])
+        return "__main__" if script else module.name
 
     def imported_modules(self, module, seen):
         """The module and every project module its top level imports, since importing runs their code."""
@@ -903,10 +1060,13 @@ class Analyzer:
                 continue
             self.modules_run.add(module.name)
             body = [stmt for stmt in module.tree.body if not isinstance(stmt, skip)]
-            env = {**module.env, "__name__": const(module.name)}
+            env = {**module.env, "__name__": const(self.python_name(module))}
             ctx = Ctx(module, env, module.file, None, path, set(active))
             try:
                 self.exec_block(body, ctx)
+                for stmt in module.tree.body:
+                    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        self.run_decorators(stmt, ctx)
             except (_ReturnSignal, _RaiseSignal, _BreakSignal, _ContinueSignal):
                 pass
 
@@ -936,6 +1096,23 @@ class Analyzer:
             for option in options:
                 if option.kind in ("function", "method"):
                     self.dispatch_call(option, passed, {}, ctx, node)
+
+    def class_attribute(self, cls, attr, depth=0):
+        """A value written in the class body, such as a default or a stored function."""
+        module = self.modules[cls.module_name]
+        self.ensure_module_env(module)
+        for stmt in reversed(cls.node.body):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
+            if getattr(stmt, "value", None) is not None and any(isinstance(t, ast.Name) and t.id == attr for t in targets):
+                value = self.resolve(self.eval_expr(stmt.value, Ctx(module, dict(module.env), cls.file, None, None, set())))
+                # A pydantic Settings class fills its fields from the environment.
+                fills = any(getattr(b, "attr", getattr(b, "id", "")) == "BaseSettings" for b in cls.node.bases)
+                return from_setting(value) if fills and value.kind == "const" else value
+        for parent in self.base_classes(cls) if depth < 10 else ():
+            value = self.class_attribute(parent, attr, depth + 1)
+            if value is not None:
+                return value
+        return None
 
     def get_attr(self, base, attr, ctx, origin):
         base = self.resolve(base)
@@ -974,17 +1151,31 @@ class Analyzer:
                     if marks & {"property", "cached_property"}:
                         return self.call_method(value, [], {}, ctx, ast.Pass(lineno=origin[1]))
                     return value
+                value = self.class_attribute(cls, attr)
+                if value is not None:
+                    return value
                 return unknown(f"attribute '{attr}' not found on instance of {cls.name}", origin)
             return unknown(f"class not found for instance {base.value}", origin)
+        if attr == "__name__" and base.kind in ("function", "class", "method"):
+            return const(base.value.rsplit(".", 1)[-1], origin)
+        if attr == "__subclasses__":
+            self.record_unknown(ctx, ast.Pass(lineno=origin[1]), "dynamic_construct", "__subclasses__() hides which classes are used")
         if base.kind == "class":
             cls = self.classes.get(base.value)
             method = self.find_method(cls, attr) if cls is not None else None
             if method is not None:
                 return Val("method", method.qid, origin, extra={"bound_self": None})
+            value = self.class_attribute(cls, attr) if cls is not None else None
+            if value is not None:
+                return value
             return unknown(f"attribute '{attr}' not found on class {base.value}", origin)
         if base.kind == "const" and isinstance(base.value, (str, dict, list, tuple)):
             return Val("builtin_method", attr, origin, extra={"receiver": base})
+        if base.extra.get("bag") and attr in CONTAINER_METHODS:
+            return Val("builtin_method", attr, origin, extra={"receiver": base})
         if base.kind == "unknown":
+            if base.extra.get("plain"):
+                return base
             options = [self.get_attr(v, attr, ctx, origin) for v in base.extra.get("candidates", ())]
             return choice(base.value, options, origin)
         return unknown(f"attribute '{attr}' on {base.kind}", origin)
@@ -1017,6 +1208,9 @@ class Analyzer:
 
     def dispatch_call(self, func_val, args, kwargs, ctx, node):
         origin = (ctx.file, getattr(node, "lineno", 1))
+        self.work += 1
+        if self.work > MAX_WORK:
+            raise _TooMuchWork
         if func_val.kind == "function":
             finfo = self.functions.get(func_val.value)
             if finfo is None:
@@ -1070,6 +1264,8 @@ class Analyzer:
                 call_name = node.func.attr
             elif isinstance(node.func, ast.Name):
                 call_name = node.func.id
+            if func_val.extra.get("plain"):
+                return unknown(func_val.value, origin) if call_name.startswith("parse_") else func_val
             all_vals = list(args) + list(kwargs.values())
             url_arg = next((v for v in all_vals if is_url_val(v)), None)
             if url_arg is not None:
@@ -1191,7 +1387,14 @@ class Analyzer:
             return const(list(args[0].value), origin)
         if name in ("open", "print", "repr", "isinstance", "hasattr", "type", "setattr"):
             return unknown(f"{name}() result", origin)
-        if name in ("min", "max", "sum", "any", "all"):
+        if name in ("staticmethod", "classmethod") and args:
+            return args[0]
+        held = self.resolve_all([item for arg in self.resolve_all(args) for item in elements(arg)])
+        if name in ("next", "min", "max"):
+            return choice(f"{name} result", held, origin)
+        if name in ("list", "tuple", "set", "frozenset", "sorted", "reversed", "iter", "zip", "filter", "enumerate"):
+            return bag(f"{name} result", held, origin)
+        if name in ("sum", "any", "all"):
             return unknown(f"{name} result", origin)
         return unknown(f"builtin {name} result", origin)
 
@@ -1209,7 +1412,7 @@ class Analyzer:
                 if len(args) >= 2:
                     default = args[1]
                     if default.kind == "const":
-                        return Val("const", default.value, origin, via=f"env:{var}")
+                        return from_setting(Val("const", default.value, origin, via=f"env:{var}"))
                     return Val("unknown", f"environment variable {var} default is not constant", origin, via=f"env:{var}")
                 return unknown(f"environment variable {var} has no static default", origin, via=f"env:{var}")
             return unknown("dynamic environment variable name", origin)
@@ -1222,18 +1425,34 @@ class Analyzer:
                 self.record_endpoint(ctx, node, base)
             elif base is not None and base.kind == "unknown":
                 self.record_unknown(ctx, node, "unknown_sink", f"unresolved address passed to {dotted}: {base.value}")
-            return unknown(f"{dotted} client", origin)
+            # Without a base address, client.post(url) is the same as httpx.post(url).
+            return unknown(f"{dotted} client", origin) if base is not None else Val("external", "httpx", origin)
+        package = dotted.split(".", 1)[0]
+        if package in self.approved_packages:
+            # A person approved the package, not an address that points it somewhere else.
+            for name, val in [(None, a) for a in args] + list(kwargs.items()):
+                if is_url_val(val):
+                    self.record_endpoint(ctx, node, val)
+                elif val.kind == "unknown" and name in ("base_url", "api_base", "endpoint_url", "host"):
+                    self.record_unknown(ctx, node, "unknown_sink", f"unresolved address passed to {dotted}: {val.value}")
+            return unknown(f"{dotted} result", origin)
         if dotted.startswith(SERVICE_PACKAGES):
             self.record_unknown(ctx, node, "unknown_sink", f"{dotted}() reaches a service the gate cannot see")
             return unknown(f"{dotted} client", origin)
+        if package not in KNOWN and ctx.path is not None:
+            if package not in self.unread_packages:
+                self.unread_packages.add(package)
+                self.record_unknown(ctx, node, "unread_package", f"{dotted}() comes from a file that is not here" if dotted.startswith(".") else f"{dotted}() comes from a package the gate has not read")
+            return unknown(f"{dotted} result", origin)
         if dotted in NETWORK_FUNCS:
             return self.eval_network_call(dotted, args, kwargs, ctx, node)
         last = dotted.rsplit(".", 1)[-1]
         all_vals = list(args) + list(kwargs.values())
-        if last in SINK_LIKE and any(is_url_val(v) for v in all_vals):
+        if (last in SINK_LIKE or package in FOLLOWED) and any(is_url_val(v) for v in all_vals):
             self.record_unknown(ctx, node, "unknown_sink", f"URL passed to unmodeled sink-like call {dotted}()")
             return unknown(f"{dotted} result", origin)
-        return unknown(f"result of {dotted}()", origin)
+        plain = dotted in PLAIN_RESULTS and not {"cls", "object_hook", "object_pairs_hook"} & set(kwargs)
+        return Val("unknown", f"result of {dotted}()", origin, extra={"plain": True} if plain else None)
 
     def eval_network_call(self, dotted, args, kwargs, ctx, node):
         origin = (ctx.file, getattr(node, "lineno", 1))
@@ -1265,8 +1484,14 @@ class Analyzer:
                     return kwargs[key]
             return unknown("the address is not visible in this call", origin)
 
+        def address():
+            val = get_url_arg()
+            if val.kind == "const" and not is_url_val(val) and val.extra.get("setting"):
+                return unknown(f"it comes from a setting ({val.via or 'environment'})", origin)
+            return val
+
         if dotted == "urllib.request.Request":
-            url_val = get_url_arg()
+            url_val = address()
             if url_val is None:
                 return Val("request", None, origin, extra={"url": unknown("missing URL argument", origin)})
             if is_url_val(url_val):
@@ -1284,7 +1509,7 @@ class Analyzer:
             return Val("request", None, origin, extra={"url": url_val})
 
         if dotted == "urllib.request.urlopen":
-            url_val = get_url_arg()
+            url_val = address()
             if url_val is None:
                 return unknown("urlopen result", origin)
             url_val = self.resolve(url_val)
@@ -1306,7 +1531,7 @@ class Analyzer:
 
         if dotted in ("http.client.HTTPConnection", "http.client.HTTPSConnection"):
             scheme = "https" if dotted.endswith("HTTPSConnection") else "http"
-            host_val = get_url_arg()
+            host_val = address()
             if host_val is not None and host_val.kind == "const" and isinstance(host_val.value, str):
                 host = host_val.value
                 if "://" in host:
@@ -1339,7 +1564,7 @@ class Analyzer:
             )
             return unknown("socket connection", origin)
 
-        url_val = get_url_arg()
+        url_val = address()
         if url_val is not None:
             url_val = self.resolve(url_val)
             if is_url_val(url_val):
@@ -1361,6 +1586,14 @@ class Analyzer:
         origin = (ctx.file, getattr(node, "lineno", 1))
         if receiver is None:
             return unknown(f"method .{name} result", origin)
+        if name in ("extend", "update", "insert", "append", "add", "setdefault"):
+            self.run_callbacks(name, [item for arg in self.resolve_all(args) for item in elements(arg)], {}, ctx, node)
+        if name in ("pop", "popitem") and (receiver.extra.get("bag") or isinstance(receiver.value, (dict, list))):
+            return pick("item taken from a container", receiver, origin)
+        if receiver.extra.get("bag"):
+            if name in ("get", "setdefault"):
+                return choice("dynamic dict lookup key", [*elements(receiver), *args[1:2]], origin)
+            return bag(f"result of .{name}()", elements(receiver), origin)
         if receiver.kind == "const":
             value = receiver.value
             if name == "get" and isinstance(value, dict):
@@ -1368,6 +1601,8 @@ class Analyzer:
                 default = args[1] if len(args) >= 2 else kwargs.get("default")
                 if key is not None and key.kind == "const" and key.value in value:
                     return value[key.value]
+                if key is not None and key.kind == "const" and runtime_keyed(value):
+                    return choice("key set at runtime", self.resolve_all(runtime_keyed(value)), origin)
                 if key is not None and key.kind == "const":
                     return default if default is not None else const(None, origin)
                 options = self.resolve_all(value.values()) + ([default] if default is not None else [])
@@ -1464,11 +1699,19 @@ class Analyzer:
                     env[pname] = self.eval_expr(dnode, dctx)
                 else:
                     env[pname] = unknown(f"missing argument '{pname}'", (finfo.file, finfo.node.lineno))
+        for arg, dnode in zip(finfo.node.args.kwonlyargs, finfo.node.args.kw_defaults):
+            if arg.arg in kwargs:
+                env[arg.arg] = kwargs[arg.arg]
+            elif dnode is not None:
+                env[arg.arg] = self.eval_expr(dnode, Ctx(module, dict(module.env), finfo.file, None, None, set()))
+            else:
+                env[arg.arg] = unknown(f"missing argument '{arg.arg}'", (finfo.file, finfo.node.lineno))
         if finfo.node.args.vararg is not None:
             extra = list(args[len(remaining):])
             env[finfo.node.args.vararg.arg] = const(extra, (finfo.file, finfo.node.lineno))
         if finfo.node.args.kwarg is not None:
-            extra_kwargs = {k: v for k, v in kwargs.items() if k not in remaining}
+            named = {*remaining, *(a.arg for a in finfo.node.args.kwonlyargs)}
+            extra_kwargs = {k: v for k, v in kwargs.items() if k not in named}
             env[finfo.node.args.kwarg.arg] = const(extra_kwargs, (finfo.file, finfo.node.lineno))
         return env
 
@@ -1632,6 +1875,10 @@ class Analyzer:
 
     def record_unknown(self, ctx, node, kind, detail, path_override=None):
         base_path = path_override if path_override is not None else ctx.path
+        if self.other_arguments and kind == "unknown_sink":
+            here = {"file": ctx.file, "line": getattr(node, "lineno", 1)}
+            if "from the caller" in detail or any(e["path"][-1]["callsite"] == here for e in self.current_endpoints.values()):
+                return  # the caller chose this address, or the same call was already traced with the default
         if base_path is None:
             return
         hop = {
@@ -1681,9 +1928,9 @@ class Analyzer:
             else:
                 for elt in target.elts:
                     if isinstance(elt, ast.Starred):
-                        self.assign_target(elt.value, unknown("starred unpack", (ctx.file, target.lineno)), ctx)
+                        self.assign_target(elt.value, bag("starred unpack", elements(val) or [val], (ctx.file, target.lineno)), ctx)
                     else:
-                        self.assign_target(elt, unknown("unpacked value", (ctx.file, target.lineno)), ctx)
+                        self.assign_target(elt, choice("unpacked value", elements(val) or [val], (ctx.file, target.lineno)), ctx)
             return
         if isinstance(target, ast.Attribute):
             base = self.eval_expr(target.value, ctx)
@@ -1697,8 +1944,11 @@ class Analyzer:
             if isinstance(target.slice, ast.Slice):
                 return
             key = self.eval_expr(target.slice, ctx)
-            if base.kind == "const" and isinstance(base.value, dict) and key.kind == "const":
-                base.value[key.value] = val
+            if base.kind == "const" and isinstance(base.value, dict):
+                name = key.value if key.kind == "const" else f"<dynamic:{val_signature(self.resolve(val))}>"
+                if name not in base.value:
+                    self.globals_changed = True
+                base.value[name] = val
             elif base.kind == "const" and isinstance(base.value, list) and key.kind == "const" and isinstance(key.value, int):
                 if 0 <= key.value < len(base.value):
                     base.value[key.value] = val
@@ -1807,7 +2057,7 @@ class Analyzer:
                     if stmt.orelse:
                         self.exec_block(stmt.orelse, ctx)
             else:
-                self.assign_target(stmt.target, unknown("loop item from unknown iterable", origin), ctx)
+                self.assign_target(stmt.target, pick("loop item from unknown iterable", iterable, origin), ctx)
                 try:
                     self.exec_block(stmt.body, ctx)
                 except (_ReturnSignal, _RaiseSignal, _BreakSignal, _ContinueSignal):
@@ -1836,6 +2086,8 @@ class Analyzer:
                 value = self.resolve(self.eval_expr(item.context_expr, ctx))
                 managers.append(value)
                 entered = self.call_dunder(value, ("__enter__", "__aenter__"), ctx, stmt)
+                if value.kind == "external" and value.value == "httpx":
+                    entered = value  # with httpx.Client() as client
                 if item.optional_vars is not None:
                     self.assign_target(item.optional_vars, entered or unknown("context manager value", origin), ctx)
             try:
@@ -1967,6 +2219,24 @@ class Analyzer:
                 break
         return results
 
+    def _follow_entry(self, module, finfo, entry_hop):
+        env = self.bind_params(finfo, [], {}, None)
+        active = {finfo.qid}
+        self.modules_run = set()
+        self.run_module_code(module, [entry_hop], active)
+        self.execute_function(finfo, env, [entry_hop], active)
+        args = finfo.node.args
+        if args.defaults or any(args.kw_defaults):
+            # Whoever starts the agent may pass something other than the default, so follow those branches too.
+            self.other_arguments = True
+            names = [a.arg for a in [*args.posonlyargs, *args.args]][len(args.posonlyargs) + len(args.args) - len(args.defaults):]
+            names += [a.arg for a, default in zip(args.kwonlyargs, args.kw_defaults) if default is not None]
+            env = self.bind_params(finfo, [], {name: unknown(f"argument '{name}' from the caller") for name in names}, None)
+            self.execute_function(finfo, env, [entry_hop], active)
+            self.other_arguments = False
+        stub = ast.Pass(lineno=finfo.node.lineno)
+        self.call_decorated(finfo, Val("function", finfo.qid), [], {}, Ctx(module, dict(module.env), finfo.file, None, [entry_hop]), stub)
+
     def _analyze_entries(self):
         results = []
         for entry in self.manifest["entries"]:
@@ -1984,6 +2254,7 @@ class Analyzer:
                     f"entry '{entry['id']}' references missing function '{qid}'",
                 )
             self.current_entry_id = entry["id"]
+            self.approved_packages, self.unread_packages = set(entry.get("approved_packages", ())), set()
             self.current_endpoints = {}
             self.current_unknowns = {}
             entry_hop = {
@@ -1995,13 +2266,17 @@ class Analyzer:
                 "function": finfo.qid,
                 "entry_id": entry["id"],
             }
-            env = self.bind_params(finfo, [], {}, None)
-            active = {finfo.qid}
-            self.modules_run = set()
-            self.run_module_code(module, [entry_hop], active)
-            self.execute_function(finfo, env, [entry_hop], active)
-            stub = ast.Pass(lineno=finfo.node.lineno)
-            self.call_decorated(finfo, Val("function", finfo.qid), [], {}, Ctx(module, dict(module.env), finfo.file, None, [entry_hop]), stub)
+            self.work = 0
+            try:
+                self._follow_entry(module, finfo, entry_hop)
+            except _TooMuchWork:
+                self.other_arguments = False
+                self.undecorated = set()
+                for other in self.modules.values():
+                    if other.env_loading:
+                        other.env, other.env_loading, other.env_ready = {}, False, False
+                here = Ctx(module, module.env, finfo.file, None, [entry_hop])
+                self.record_unknown(here, finfo.node, "too_much_work", f"{finfo.short_name} branches too much to follow to the end")
             endpoints = sorted(
                 self.current_endpoints.values(),
                 key=lambda f: (f["url"], f["path_key"], f["path_str"]),

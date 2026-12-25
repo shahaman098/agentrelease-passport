@@ -58,12 +58,15 @@ summary{cursor:pointer;font-size:14px}
   <div class="cases" role="group" aria-label="Example pull requests">
     <button data-case="pr" aria-pressed="true">Hidden webhook</button>
     <button data-case="pr-switch" aria-pressed="false">Webhook behind a switch</button>
+    <button data-case="real-airlock" aria-pressed="false">Real commit</button>
     <button data-case="reach-unknown" aria-pressed="false">Destination chosen at runtime</button>
     <button data-case="pr-benign" aria-pressed="false">Safe change</button>
+    <button data-case="own-code" aria-pressed="false">Your own code</button>
   </div>
   <div class="grid">
     <section class="card" aria-label="Code">
       <h2 id="codeTitle">The pull request</h2>
+      <p class="small" id="realNote" hidden>This is <a href="https://github.com/shahaman098/airlock/commit/f140e7db746dd53f0d64ab078fd70afb64e4c87b">a real commit</a> from our project airlock. It adds web pages and never mentions the address below, but one new page leads to it.</p>
       <div class="tabs" id="tabs"></div>
       <textarea id="code" spellcheck="false" aria-label="File contents"></textarea>
       <div class="row"><button class="main" id="check" disabled>Check this code</button><button id="reset">Undo my edits</button><span class="small">Edit anything. The verdict is worked out from your code.</span></div>
@@ -78,7 +81,7 @@ summary{cursor:pointer;font-size:14px}
       </section>
     </div>
   </div>
-  <p class="small" style="margin-top:22px">Everything runs in this page, and your code is not uploaded. The example agent is made up. This is static analysis of a subset of Python, not a security guarantee.</p>
+  <p class="small" style="margin-top:22px">Everything runs in this page, and your code is not uploaded. Apart from the real commit, the example agents are made up. This is static analysis of a subset of Python, not a security guarantee.</p>
 </main>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js"></script>
 <script>
@@ -93,6 +96,7 @@ from passport_gate.engine import compute_passport
 from passport_gate.errors import GateError
 from passport_gate.policy import load_policy
 from passport_gate import repair as R
+from passport_gate.report import single_file_manifest
 policy = load_policy("/app/policy.json")
 def _write(files):
     shutil.rmtree("/work", ignore_errors=True)
@@ -107,23 +111,47 @@ def check(files, base):
         return json.dumps({"verdict": p["verdict"], "reasons": R.reasons(p), "passport": p})
     except GateError as e:
         return json.dumps({"verdict": "ERROR", "reasons": [e.message]})
+    except Exception as e:
+        return json.dumps({"verdict": "ERROR", "reasons": [f"The gate could not finish on this code ({type(e).__name__}), so nothing is cleared."]})
+def check_own(files, _):
+    files = json.loads(files)
+    unused = []
+    try:
+        manifest, unused = single_file_manifest(files["agent.py"])
+    except (SyntaxError, ValueError):
+        manifest = {"schema": 1, "entries": [{"id": "agent", "module": "agent", "function": "run"}]}
+    if not manifest["entries"]:
+        if not files["agent.py"].strip():
+            return json.dumps({"verdict": "ERROR", "reasons": ["There is no code here yet."]})
+        files["agent.py"] += "\\n\\ndef whole_file():\\n    pass\\n"
+        manifest["entries"] = [{"id": "the whole file", "module": "agent", "function": "whole_file", "script": True}]
+    files["entry_manifest.json"] = json.dumps(manifest)
+    result = json.loads(check(json.dumps(files), ""))
+    result["starts"] = [e["id"] for e in manifest["entries"]]
+    result["unused"] = unused
+    if unused and result["verdict"] == "PASS":
+        result["verdict"] = "REVIEW"
+    return json.dumps(result)
 def judge(files, base, edits):
     _write(json.loads(files))
     try:
         before = compute_passport(base or None, "/work", policy, run_smoke_tests=False)
         return json.dumps(R.judge(base or None, "/work", policy, before, json.loads(edits)))
-    except GateError as e:
-        return json.dumps({"accepted": False, "verdict": "ERROR", "reasons": [e.message]})
+    except Exception as e:
+        return json.dumps({"accepted": False, "verdict": "ERROR", "reasons": [getattr(e, "message", type(e).__name__)]})
 `;
-const basePath=()=>kase==='reach-unknown'?'':'/base';
+const alone=()=>['reach-unknown','own-code','real-airlock'].includes(kase);
+const basePath=()=>alone()?'':'/base';
 const call=(fn,...args)=>{const f=py.globals.get(fn);try{return JSON.parse(f(...args))}finally{f.destroy()}};
-const changed=name=>kase!=='reach-unknown'&&bundle.snapshots.base[name]!==bundle.snapshots[kase][name];
+const changed=name=>bundle.changed[kase]?bundle.changed[kase].includes(name):!alone()&&bundle.snapshots.base[name]!==bundle.snapshots[kase][name];
 
 function loadCase(name){
   kase=name;files={...bundle.snapshots[name]};
   document.querySelectorAll('[data-case]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.case===name));
   const list=Object.keys(files);
-  open(list.find(f=>f.endsWith('summarizer.py'))||list.find(f=>f.endsWith('entry.py'))||list.find(f=>f.endsWith('pipeline.py')));
+  open(list.find(f=>f.endsWith('summarizer.py'))||list.find(f=>f.endsWith('app/main.py'))||list.find(f=>f.endsWith('entry.py'))||list.find(f=>f.endsWith('pipeline.py'))||list[0]);
+  $('#codeTitle').textContent=name==='own-code'?'Paste one Python file':'The pull request';
+  $('#realNote').hidden=name!=='real-airlock';
   if(py)run();
 }
 function open(name,line){
@@ -137,20 +165,29 @@ function open(name,line){
 }
 function run(){
   $('#tries').replaceChildren();
-  const r=call('check',JSON.stringify(files),basePath()),v=$('#verdict');v.replaceChildren(el('div',{BLOCK:'STOPPED',PASS:'CLEARED',REVIEW:'NEEDS A PERSON',ERROR:'CANNOT CHECK'}[r.verdict],'stamp '+r.verdict));
+  let r;const v=$('#verdict');
+  try{r=call(kase==='own-code'?'check_own':'check',JSON.stringify(files),basePath())}
+  catch(e){ // very deeply nested code can crash Python itself, so clear the old verdict and start again
+    console.warn(e);r={verdict:'ERROR',reasons:['This code was too much for Python in the browser, so nothing is cleared. Python is restarting.']};
+    py=null;$('#check').disabled=true;boot().catch(()=>v.append(el('p','Reload the page to continue.')));
+  }
+v.replaceChildren(el('div',{BLOCK:'STOPPED',PASS:'CLEARED',REVIEW:'NEEDS A PERSON',ERROR:'CANNOT CHECK'}[r.verdict],'stamp '+r.verdict));
   const p=r.passport;
   if(r.verdict==='PASS'){
     v.append(el('p','Every route the gate found out of this code is approved.'));
   }else if(r.verdict==='ERROR'){v.append(el('p',r.reasons[0]))}
   else{
-    for(const e of p.entries)for(const res of e.reachable_resources)if(res.blocking)for(const path of res.paths){
+    for(const e of p.entries)for(const res of e.reachable_resources)if(res.blocking)for(const path of res.paths.slice(0,1)){
       const line=el('p');line.append(e.id+' can now reach ',el('strong',res.url),`. It needs the credential "${res.required_credential}", and nobody approved that.`);v.append(line);
       const ol=el('ol',null,'route');
       for(const hop of path.path){const li=el('li',hop.label+' ');const b=el('button',`${hop.file}:${hop.line}`);b.onclick=()=>open(hop.file,hop.line);li.append(b);ol.append(li)}
       v.append(ol);
+      if(res.paths.length>1)v.append(el('p',`${res.paths.length-1} more ${res.paths.length===2?'route leads':'routes lead'} there.`,'small'));
     }
-    for(const f of p.review_findings){const q=el('p',`Cannot be traced: ${f.detail} `);const b=el('button',`${f.file}:${f.line}`);b.onclick=()=>open(f.file,f.line);q.append(b);v.append(q)}
+    const seen=new Set();
+    for(const f of p.review_findings){const key=f.file+f.line+f.detail;if(seen.has(key))continue;seen.add(key);const q=el('p',`Cannot be traced: ${f.detail} `);const b=el('button',`${f.file}:${f.line}`);b.onclick=()=>open(f.file,f.line);q.append(b);v.append(q)}
   }
+  if(r.starts&&r.verdict!=='ERROR')v.append(el('p','Checked from: '+r.starts.join(', ')+'.'+(r.unused.length?' Not checked, because nothing here uses it: '+r.unused.join(', ')+'. Add a line that runs it.':''),'small'));
   const rec=bundle.recorded[kase];
   $('#aiCard').hidden=!rec||r.verdict==='PASS'||r.verdict==='ERROR';
   if(rec)$('#aiNote').textContent=`These are recorded replies from ${rec.model}, so no key is needed. The gate checks each one now, against the code on this page.`;
@@ -177,14 +214,15 @@ async function ask(){
 $('#code').oninput=e=>{files[current]=e.target.value};
 $('#check').onclick=run;$('#ai').onclick=ask;$('#reset').onclick=()=>loadCase(kase);
 document.querySelectorAll('[data-case]').forEach(b=>b.onclick=()=>bundle&&loadCase(b.dataset.case));
+async function boot(){
+  const p=await loadPyodide();
+  const put=(root,tree)=>{for(const [n,t] of Object.entries(tree)){const path=root+'/'+n;p.FS.mkdirTree(path.slice(0,path.lastIndexOf('/')));p.FS.writeFile(path,t)}};
+  put('/app/passport_gate',bundle.gate);p.FS.writeFile('/app/policy.json',bundle.policy);put('/base',bundle.snapshots.base);
+  p.runPython(BRIDGE);py=p;$('#check').disabled=false;
+}
 (async()=>{
-  try{
-    bundle=await(await fetch('bundle.json')).json();loadCase('pr');
-    const p=await loadPyodide();
-    const put=(root,tree)=>{for(const [n,t] of Object.entries(tree)){const path=root+'/'+n;p.FS.mkdirTree(path.slice(0,path.lastIndexOf('/')));p.FS.writeFile(path,t)}};
-    put('/app/passport_gate',bundle.gate);p.FS.writeFile('/app/policy.json',bundle.policy);put('/base',bundle.snapshots.base);
-    p.runPython(BRIDGE);py=p;$('#check').disabled=false;run();
-  }catch(e){$('#verdict').replaceChildren(el('p','The page could not start Python here. Run "python3 gate.py demo" from the repository instead.'));console.error(e)}
+  try{bundle=await(await fetch('bundle.json')).json();loadCase('pr');await boot();run()}
+  catch(e){$('#verdict').replaceChildren(el('p','The page could not start Python here. Run "python3 gate.py demo" from the repository instead.'));console.error(e)}
 })();
 </script>
 </body>

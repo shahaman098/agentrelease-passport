@@ -8,7 +8,7 @@ RECORDED_MODEL = "openai/gpt-5.4-mini"
 
 def tree(folder, pattern="*"):
     return {p.relative_to(folder).as_posix(): p.read_text(encoding="utf-8")
-            for p in sorted(folder.rglob(pattern)) if p.is_file() and "__pycache__" not in p.parts}
+            for p in sorted(folder.rglob(pattern)) if p.is_file() and "__pycache__" not in p.parts and p.name != "SOURCE.md"}
 
 
 def recorded(case):
@@ -23,7 +23,8 @@ def recorded(case):
 bundle = {
     "gate": tree(ROOT / "passport_gate", "*.py"),
     "policy": (ROOT / "policy/credential_policy.json").read_text(encoding="utf-8"),
-    "snapshots": {n: tree(ROOT / "fixtures" / n) for n in ("base", "pr", "pr-switch", "pr-benign", "reach-unknown")},
+    "snapshots": {n: tree(ROOT / "fixtures" / n) for n in ("base", "pr", "pr-switch", "pr-benign", "reach-unknown", "own-code", "real-airlock")},
+    "changed": {"real-airlock": ["backend/app/__init__.py", "backend/app/agent.py", "backend/app/main.py"]},
     "recorded": {"pr": recorded("pr"), "reach-unknown": recorded("reach-unknown")},
 }
 (ROOT / "docs/bundle.json").write_text(json.dumps(bundle, indent=1) + "\n", encoding="utf-8")

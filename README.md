@@ -6,18 +6,93 @@ Built for SLAY HACKS 2026.
 
 ## Try it
 
-The demo page runs the real gate in your browser. Nothing to install and no key needed:
+**[Open the live demo](https://shahaman098.github.io/agentrelease-passport/)** or [watch the video](https://shahaman098.github.io/agentrelease-passport/demo.mp4). The page runs the real gate in your browser. Nothing to install and no key needed.
 
-```bash
-python3 -m http.server 8793 --directory docs
-```
-
-Open http://localhost:8793. The page downloads Python for the browser (Pyodide) from a public CDN, so it needs an internet connection the first time.
+[![A pull request stopped, with its route](docs/screenshots/web-1-hidden-webhook.png)](https://shahaman098.github.io/agentrelease-passport/)
 
 1. **Hidden webhook** is stopped. Follow the route: every step links to its line.
 2. Choose **Ask the AI for a fix**. The first two suggestions are rejected and the third is accepted.
 3. **Webhook behind a switch** hides the call behind an environment variable. The gate follows both options and still stops it.
-4. Edit any file and choose **Check this code**. The verdict comes from your code.
+4. **Real commit** shows [a commit](https://github.com/shahaman098/airlock/commit/f140e7db746dd53f0d64ab078fd70afb64e4c87b) from our project airlock. It adds web pages and never mentions the address the gate finds, but the new upload page leads to it.
+5. **Your own code** takes any single Python file. Paste an agent and see where it can send data. It stays in your browser.
+6. Edit any file and choose **Check this code**. The verdict comes from your code.
+
+To run the page yourself, use `python3 -m http.server 8793 --directory docs` and open http://localhost:8793. It downloads Python for the browser (Pyodide) from a public CDN the first time.
+
+## Use it on your project
+
+Write the first checklist of places your agent starts from, then check it:
+
+```bash
+python3 gate.py init path/to/project --entry agent.app:run
+python3 gate.py check path/to/project
+```
+
+Leave out `--entry` and it looks for likely ones, such as `main`, `run`, web routes and `@tool` functions. Read the list before you trust it.
+
+To check every pull request, commit `entry_manifest.json` and add `.github/workflows/passport.yml`:
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  passport:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shahaman098/agentrelease-passport@main
+        with:
+          path: "."
+```
+
+The check fails when a change adds a route nobody approved, and its summary shows the route. It only reads code: nothing from the pull request is run, and the rules come from this repository. A pull request can still edit its own checklist, so the summary points out any credential it approves for itself and any entry point it removes.
+
+### Approve a package
+
+The gate asks for a person when code calls a package it has not read, such as `openai` or `adaption`. Once you agree, add it to that entry point in `entry_manifest.json`:
+
+```json
+"approved_packages": ["openai"]
+```
+
+A new address given to an approved package, such as `base_url="https://..."`, is still checked.
+
+### Check parallel branches
+
+Coding agents often work side by side on separate branches. Two branches can each be safe and still open a route once both are merged. For example, one adds an optional alert, and the other fills in its address:
+
+```bash
+python3 gate.py branches path/to/repo --base main
+```
+
+```text
+alerts        Cleared
+config        Cleared
+all together  Stopped         run can reach https://hooks.slack.com/services/x
+```
+
+It works on ordinary git branches, which is also how tools such as DevSwarm keep agents apart. We have not tested it inside DevSwarm. Your branches and files are not changed. Checking branches together needs git 2.38 or newer.
+
+## Tested on real commits
+
+Made-up examples only show what we thought of. So we ran the gate on our own public Python repositories: 211 commits from 35 repositories. That is every commit that changed Python code on their default branches, leaving out merges, forks and this project. The gate read the code and never ran it. Entry points were the ones `init` finds.
+
+| What the commit added | Commits |
+|---|---|
+| Nothing new | 142 |
+| A new route that needs approval | 18 |
+| A new route to a public or local address | 3 |
+| Something only a person can judge | 41 |
+| No entry point found, so not checked | 7 |
+
+We compared the routes with the changes, and looked by hand at the commits that seemed to add a network call the gate had not reported. That found mistakes our made-up examples had missed, now fixed and kept as tests in `tests/test_real_code.py`:
+
+- **Off by default:** code that stops when an API key is missing was cleared, because the key's default is empty.
+- **Unknown packages:** code sending data through a library the gate did not know was cleared.
+- **Projects in a `src` folder** were not followed.
+
+These are our own projects, so this is a check on real code, not an independent test.
 
 ## How AI is used
 
@@ -95,7 +170,7 @@ Exit code is `0` when every expected state is observed.
 python3 -m unittest discover -s tests -v
 ```
 
-This runs the offline test suite (51 tests: 41 for the gate and 10 for the AI repair loop). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
+This runs the offline test suite (70 tests: 41 for the gate, 10 for the AI repair loop, 8 for the report, `init` and the GitHub Action, and 11 for patterns from real code and parallel branches). Success ends with `OK`. No test uses the network, paid APIs, or credentials. The smoke runner strips all non-essential environment variables, so ambient keys never reach snapshot code.
 
 Targeted negative suite (F4, all offline):
 
@@ -263,7 +338,8 @@ fixtures/base, fixtures/pr  +  entry_manifest.json  +  policy/credential_policy.
 
 Key files:
 
-- `gate.py`: CLI (`compare`, `check`, `smoke`, `repair`, `demo`).
+- `gate.py`: CLI (`init`, `branches`, `compare`, `check`, `smoke`, `repair`, `demo`).
+- `action.yml` and `tools/action.sh`: the GitHub Action. `passport_gate/report.py`: its Markdown report.
 - `passport_gate/repair.py`: the propose, check, retry loop and the rules a fix must meet.
 - `ai_client.py`: the only file that calls a network service.
 - `docs/index.html`: the demo page. `tools/build_site.py` rebuilds its data.
@@ -273,7 +349,7 @@ Key files:
 - `passport_gate/smoke.py`: credential-free smoke runner.
 - `policy/credential_policy.json`: URL rule list and default class. Classes are `local`, `free-public`, `credential-required`, `paid`, `private-account`. Rules map URLs to a credential class name such as `webhook_signing`.
 - `fixtures/`: base, PR, declared/removed/benign variants, reachability fixtures, and negative fixtures.
-- `tests/test_gate.py`: offline acceptance tests. `tests/test_runtime_choice.py`: routes hidden behind a runtime choice.
+- `tests/test_gate.py`: offline acceptance tests. `tests/test_runtime_choice.py`: routes hidden behind ordinary Python. `tests/test_action.py`: the report, `init` and the Action.
 
 ## Supported Python subset
 
@@ -296,10 +372,12 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - Dynamic behavior (reflection, `eval`, arbitrary runtime code, dynamic imports, metaprogramming, C extensions, external packages with runtime callbacks) is not resolved. Reachable constructs are reported as `UNKNOWN/REVIEW` instead of safe. Unreachable code is not analyzed for endpoints.
 - URLs are reported when a statically resolved URL value flows to a modeled sink or egress method. A URL literal that never flows to a modeled sink is not reported; scheduler/task queues, message brokers, database drivers, and custom SDKs not in the modeled sink list are not recognized unless their HTTP call lands on a modeled sink.
 - Complex descriptors/properties, multiple-inheritance order, asynchronous scheduling semantics, concurrency, and inter-module mutable state beyond simple top-level assignments are not modeled. Branch and boolean conditions are resolved only when statically constant; ambiguous branch values, ambiguous boolean expressions, and branch-return values become unknown; an unknown address passed to a sink is reported as `UNKNOWN/REVIEW` (known gaps are listed below). Multiple call sites to the same helper are tracked separately, and a minimal cut set that removes call edges must cover every route.
-- When code picks a function, method or registry entry at runtime, the gate follows every option it can see (conditional expressions, `if`/`else`, `match`, `except`, `and`/`or`, returned functions, runtime keys). It does not check which options can happen together, so it may stop a route that never runs. `tests/test_runtime_choice.py` lists the patterns covered.
+- When code picks a function, method or registry entry at runtime, the gate follows every option it can see (conditional expressions, `if`/`else`, `match`, `except`, `and`/`or`, returned functions, runtime keys). It does not check which options can happen together, so it may stop a route that never runs. It also follows tools listed by a decorator or kept in lists, dictionaries and classes, and entry arguments other than their defaults. `tests/test_runtime_choice.py` lists the patterns covered.
 - Functions handed to library code (`map`, `functools.partial`, `threading.Thread`, a thread pool) are assumed to be called. Decorators, generators, properties, `with` and `for` special methods, and code that runs on import are followed too.
-- Clients for other services (such as `boto3`, `smtplib` and the OpenAI and Anthropic SDKs) are sent to a person, because the address is inside the library.
-- Known gaps: a call whose target is entirely unknown and receives no address, other libraries that open connections themselves, and functions stored in ways the gate does not track. These can still give `PASS`, so review them by hand.
+- Clients for other services (such as `boto3`, `smtplib` and the OpenAI and Anthropic SDKs) and any package the gate does not know are sent to a person, because the address is inside the library. `passport_gate/packages.py` lists the ones it trusts to work locally.
+- An environment variable's default is only a guess, so the gate follows both sides of a check on it. If the start of an address is fixed, the route is named with `...` for the rest.
+- An entry point that branches too much to follow is sent to a person.
+- Known gaps: a call whose target is entirely unknown and receives no address, methods on values the gate cannot identify, and functions stored in ways the gate does not track. Some parts of Python's standard library and of the trusted packages can also open a connection in a way the gate does not model. These can still give `PASS`, so review them by hand.
 - URL classification is offline and policy-based (`policy/credential_policy.json`). It does not probe the network, validate credentials, or discover paid endpoints at runtime.
 - The smoke runner executes only the command declared in the manifest, with a sanitized environment and local bundled fixtures. It validates exit code and stdout signature; it is a credential-free determinism check, not a dynamic security sandbox.
 - Authoritative semantics come from the source snapshot and policy; the gate never claims completeness beyond these supported patterns.
@@ -309,6 +387,8 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 - `fixtures/base`: synthetic Harbor Ops Agent snapshot. `release.notes` reaches only the free-public GitHub API URL `https://api.github.com/repos/harbor-ops/agent/issues`; `smoke.triage` is the credential-free smoke entry. No webhook path exists in base.
 - `fixtures/pr`: adds `release.publish` -> `save` -> `summarize` -> `DispatchPlugin.fetch` -> `https://hooks.summarize.example/v1/dispatch` (literal at `agent/config.py:8`) with `declared_credentials: []`. It deliberately adds a real interprocedural path.
 - `fixtures/pr-switch`: same PR, but the webhook call is chosen at runtime by an environment variable; still BLOCK.
+- `fixtures/real-airlock`: Python files from a real commit, unchanged. `SOURCE.md` says where they come from.
+- `fixtures/own-code`: the sample file behind "Your own code" on the demo page.
 - `fixtures/pr-declared`: same PR with `webhook_signing` declared for `release.publish`; PASS with its own digest.
 - `fixtures/pr-removed`: same PR with the `summarize` call removed from `save` (the webhook literal remains in unreachable code); PASS with its own digest and empty delta against base.
 - `fixtures/pr-benign`: base plus a benign helper and release-string change; PASS with empty delta.
@@ -318,8 +398,9 @@ This is **not a complete security analysis or a soundness guarantee**. It is sup
 
 ## What is mocked, stubbed, or unfinished
 
-- The base/PR snapshots are hand-authored synthetic fixtures (`.example` domains, local JSON ticket fixture). They are not real production repositories. The analyzer itself is real code that parses and reasons over those files; nothing in the gate output is hardcoded to fixture names.
+- The base/PR snapshots are hand-authored synthetic fixtures (`.example` domains, local JSON ticket fixture). They are not real production repositories, apart from `fixtures/real-airlock`. The analyzer itself is real code that parses and reasons over those files; nothing in the gate output is hardcoded to fixture names.
 - The `DispatchPlugin.fetch` body in the fixture is a minimal local stub; the analyzer treats plugin egress methods as sinks, so the endpoint edge is detected from the call and URL literal. No fixture executes network code during analysis or smoke.
 - The smoke entry really runs (`python3 -B -m agent.smoke`), reads `agent/smoke_fixtures/tickets.json`, computes a hash digest, and fails if the fixture or output signature changes. It is offline by construction.
 - The demo page replays recorded model replies. The gate's checks on them are live.
-- `docs/demo.mp4` shows the real page. Its voice is synthetic.
+- The GitHub Action is tested against a temporary git repository, and the `checks` workflow runs it on GitHub against two bundled examples. It has not been used on a real team's pull requests yet.
+- `docs/demo.mp4` shows the real page. Its voice is synthetic, and five scenes have captions instead. `docs/demo.srt` has subtitles.

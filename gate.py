@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Command line entry point for AgentRelease Passport."""
 import argparse
+import ast
 import json
 import sys
 import tempfile
@@ -10,9 +11,11 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from passport_gate.analyzer import SKIP_DIRS  # noqa: E402
 from passport_gate.engine import compute_passport, render_text  # noqa: E402
 from passport_gate.errors import GateError  # noqa: E402
 from passport_gate.policy import load_policy  # noqa: E402
+from passport_gate.report import render_markdown  # noqa: E402
 from passport_gate.repair import repair  # noqa: E402
 from passport_gate.smoke import run_smoke  # noqa: E402
 
@@ -46,6 +49,8 @@ def _run_passport(args, base_dir, head_dir, base_label=None, head_label=None):
         Path(args.json).write_text(json.dumps(passport, indent=2) + "\n", encoding="utf-8")
     if getattr(args, "format", "text") == "json":
         print(json.dumps(passport, indent=2))
+    elif getattr(args, "format", "text") == "markdown":
+        print(render_markdown(passport, base_dir, head_dir))
     else:
         print(render_text(passport))
         if getattr(args, "json", None):
@@ -59,6 +64,62 @@ def cmd_compare(args):
 
 def cmd_check(args):
     return _run_passport(args, None, args.snapshot, head_label=args.snapshot)
+
+
+ENTRY_NAMES = {"main", "run", "handler", "lambda_handler", "handle", "agent", "chat", "webhook"}
+ENTRY_DECORATORS = {"command", "delete", "event", "function_tool", "get", "patch", "post", "put", "route", "task", "tool"}
+
+
+def _find_entries(root):
+    """Functions that look like places an agent is started from."""
+    found = []
+    for path in sorted(root.rglob("*.py")):
+        parts = path.relative_to(root).with_suffix("").parts
+        if any(p.startswith(".") or p in SKIP_DIRS or p in ("tests", "test") for p in parts) or parts[-1].startswith("test_"):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        module = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        for node in tree.body:
+            if module and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                marks = [d.func if isinstance(d, ast.Call) else d for d in node.decorator_list]
+                names = {getattr(m, "attr", getattr(m, "id", "")) for m in marks}
+                if node.name in ENTRY_NAMES or names & ENTRY_DECORATORS:
+                    found.append(f"{module}:{node.name}")
+    return found
+
+
+def cmd_init(args):
+    root = Path(args.snapshot)
+    target = root / "entry_manifest.json"
+    if target.exists():
+        raise GateError("manifest_exists", f"{target} already exists, so nothing was changed")
+    entries = args.entry or _find_entries(root)
+    if not entries or not all(":" in e for e in entries):
+        raise GateError("no_entries", "Name the functions your agent starts from, for example: --entry agent.app:run")
+    rows = [e.rsplit(":", 1) for e in entries]
+    manifest = {"schema": 1, "entries": [
+        {"id": f"{m}.{f}", "module": m, "function": f, "declared_credentials": []} for m, f in rows]}
+    target.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {target} with {len(rows)} entry point(s):")
+    for module, function in rows:
+        print(f"  {module}:{function}")
+    print("Check this list, then run: python3 gate.py check " + str(root))
+    return 0
+
+
+def cmd_branches(args):
+    from passport_gate.branches import check_branches
+
+    rows = check_branches(args.repo, args.base, load_policy(args.policy), args.branch, args.path)
+    words = {"PASS": "Cleared", "REVIEW": "Needs a person", "BLOCK": "Stopped", "ERROR": "Cannot check"}
+    width = max(len(name) for name, _, _ in rows)
+    for name, verdict, reason in rows:
+        print(f"{name:<{width}}  {words[verdict]:<14}  {reason}".rstrip())
+    verdicts = {verdict for _, verdict, _ in rows}
+    return 2 if "ERROR" in verdicts else 0 if verdicts == {"PASS"} else 1
 
 
 def cmd_smoke(args):
@@ -226,7 +287,7 @@ def build_parser():
     def add_common(sp):
         sp.add_argument("--policy", default=str(DEFAULT_POLICY), help="Path to credential policy JSON")
         sp.add_argument("--json", help="Write machine-readable passport JSON to this path")
-        sp.add_argument("--format", choices=["text", "json"], default="text", help="Stdout format")
+        sp.add_argument("--format", choices=["text", "json", "markdown"], default="text", help="Stdout format")
 
     p_cmp = sub.add_parser("compare", help="Compare a base snapshot against a head snapshot")
     p_cmp.add_argument("base", help="Base snapshot directory")
@@ -240,6 +301,19 @@ def build_parser():
     add_common(p_chk)
     p_chk.add_argument("--no-smoke", action="store_true", help="Skip declared smoke commands")
     p_chk.set_defaults(func=cmd_check)
+
+    p_ini = sub.add_parser("init", help="Write a first entry_manifest.json for your own project")
+    p_ini.add_argument("snapshot", help="Project directory")
+    p_ini.add_argument("--entry", action="append", help="module:function your agent starts from (repeatable)")
+    p_ini.set_defaults(func=cmd_init)
+
+    p_bra = sub.add_parser("branches", help="Check parallel branches one by one, then all merged together")
+    p_bra.add_argument("repo", help="Path to a git repository")
+    p_bra.add_argument("--base", default="main", help="Branch they will be merged into")
+    p_bra.add_argument("--branch", action="append", help="Check only this branch (repeatable)")
+    p_bra.add_argument("--path", default=".", help="Folder in the repository that holds entry_manifest.json")
+    p_bra.add_argument("--policy", default=str(DEFAULT_POLICY))
+    p_bra.set_defaults(func=cmd_branches)
 
     p_smk = sub.add_parser("smoke", help="Run a declared credential-free smoke entry")
     p_smk.add_argument("snapshot", help="Snapshot directory")

@@ -1,12 +1,10 @@
 # Devpost submission: SLAY HACKS 2026
 
-DRAFT, not submitted. Closes 25 December 2026, 22:00 GMT (official page read 24 December).
-
 - **Name:** AgentRelease Passport
 - **Tagline:** Passport control for AI agent code: see where a pull request can send your data before you ship it.
 - **Repository:** https://github.com/shahaman098/agentrelease-passport
 - **Live demo:** https://shahaman098.github.io/agentrelease-passport/
-- **Video:** [ ]
+- **Video:** https://shahaman098.github.io/agentrelease-passport/demo.mp4
 - **Built with:** Python, Pyodide, JavaScript, HTML, CSS, GPT-5.4 mini, Claude Sonnet 5.6, Gemini 3 Flash
 
 ## Inspiration
@@ -19,7 +17,7 @@ AgentRelease Passport compares a pull request with the last release and answers 
 - **It says when it doesn't know.** If code picks its destination while running, the gate asks for a person instead of guessing.
 - **It gets an AI to suggest a fix, then checks the fix.** Rejected fixes go back to the model with the reason.
 
-It is for small teams that ship AI agents and don't have a security reviewer for every change.
+It is for small teams that ship AI agents and don't have a security reviewer for every change. It runs as a check on each pull request through a GitHub Action, or you can paste a single agent file into the demo page. It can also check several branches at once, for teams whose coding agents work in parallel.
 
 ## How we use AI
 A language model writes the fix. The gate, which is ordinary code, decides whether it counts. The model can't approve its own credential, change the rules, open a new route or hide the old one. Its code is never run, and a person applies the result.
@@ -27,21 +25,30 @@ A language model writes the fix. The gate, which is ordinary code, decides wheth
 We tested three models on two broken pull requests, three times each. On the hidden webhook, 2 of 9 first fixes were accepted, and 8 of 9 within three tries. On the easier case, all 9 passed first time. It is a small test on made-up code. Most first rejections were for leaving the blocked address in the source, a strict rule our instructions to the model did not mention.
 
 ## How we built it
-The gate reads Python code without running it, and follows calls, imports, config values and plugins from each entry point to a web address. It uses only Python's standard library, so the same code runs on the command line and in the demo page through Pyodide. There are 51 tests, including one for each way we thought an AI could fake a fix.
+The gate reads Python code without running it, and follows calls, imports, config values and plugins from each entry point to a web address. It uses only Python's standard library, so the same code runs on the command line and in the demo page through Pyodide. There are 70 tests, including one for each way we thought an AI could fake a fix.
 
 ## Challenges
 Checking a fix was harder than asking for one. Renaming a method was enough to hide a route from the gate, so we added a rule that the blocked address must be gone from the code.
 
-Then we attacked our own gate. Putting the webhook behind an `if`, a lookup table, a decorator or an import was enough to get it cleared. Now the gate follows every option it can see, and the demo has a "Webhook behind a switch" example. We keep more than 50 of these disguises as tests, beside everyday code that must not raise an alarm.
+Then we attacked our own gate. Putting the webhook behind an `if`, a lookup table, an import or the `@tool` decorator many agents use was enough to get it cleared. Now the gate follows every option it can see. We keep about 100 of these disguises as tests.
+
+**Real code was harder still.** We ran the gate on our own public Python repositories: 211 commits that changed Python, from 35 projects. It turned up mistakes our examples never had. The biggest was that code saying "stop if there is no API key" was cleared, because the key is empty by default. We fixed what we found and ran it again. 18 commits opened a route that needs approval, 41 needed a person, and 142 added nothing new.
+
+One of them is in the demo. It adds web pages and never mentions the address the gate finds, but the new upload page leads to it through a config file the commit did not touch.
 
 ## What we learned
 A confident explanation from a model says little about whether its fix is right. A small, strict checker makes the model much more useful.
 
 ## What's next
-A GitHub Action and support for TypeScript.
+Support for TypeScript, and a test with teams outside our own.
+
+## Where the sponsors fit
+**DevSwarm** runs coding agents in parallel, each on its own branch. Two branches can each be safe and still open a route once both are merged, so `gate.py branches` checks each one and then all of them together. It works on ordinary git branches. We have not tested it inside DevSwarm.
+
+**Adaption** is reached through its Python library. While reading its documentation, we found that our gate cleared code uploading a dataset that way. Now any library the gate does not know goes to a person, who can approve it. We have not used Adaption's models or data tools in this project.
 
 ## Limits
-It covers a subset of Python and is not a security guarantee. It can still miss a route when it has no way to know what is being called. The README lists the known gaps. The example agent is made up, and the demo page replays recorded model replies while checking them live.
+It covers a subset of Python and is not a security guarantee. It can still miss a route when it has no way to know what is being called. The README lists the known gaps. Apart from the real commit, the example agents are made up, and the demo page replays recorded model replies while checking them live.
 
 ## Built with AI help
-AI coding tools helped write the code, tests and text. The video uses a synthetic voice. It was recorded on 24 December, before the "Webhook behind a switch" example was added.
+AI coding tools helped write the code, tests and text. The video uses a synthetic voice.
